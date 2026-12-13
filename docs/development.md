@@ -10,7 +10,7 @@ Next 应用使用 TypeScript 7，源码分析脚本通过独立的 `typescript-a
 
 Next 应用将 Tailwind 间接依赖的 `postcss-selector-parser` 统一到修复 CPU 耗尽问题的 7.1.6；主前端也将 Markdown 与编辑器共用的 KaTeX 统一到 0.19，避免旧渲染器残留及样式版本不一致。修改这些 overrides 后必须重跑设计令牌、公式渲染测试和各应用构建。
 
-仅做编译、前端单元测试或离线契约检查时不必启动完整服务。需要整站联调时，将 auth、community、storage、gateway、docs 与主仓并列检出，发布组合取 `deploy/versions.lock`。开发分支可独立演进，发布前必须核对组合；检查缺仓而 SKIP 不等于兼容性通过。
+仅做编译、前端单元测试或离线契约检查时不必启动完整服务。需要整站联调时，将 auth、community、storage、docs、mcp 与主仓并列检出。完整跨仓检查还需要 skills，发布组合取 `deploy/versions.lock`。开发分支可独立演进，发布前必须核对组合；检查缺仓而 SKIP 不等于兼容性通过。
 
 从根目录 `.env.example` 建立本地 `.env`，自行设置隔离环境的配置。`deploy.sh` 会加载根目录或 `deploy/` 的 `.env`；直接运行 Go 不自动加载该文件，需向进程注入环境变量。Next.js 按自身规则加载 `frontend/.env.local`。
 

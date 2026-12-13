@@ -45,7 +45,7 @@ MetaFusion 是开放的多媒介元数据目录，记录作品、内容表达、
 
 ## 自建与部署
 
-主仓与 auth、community、storage、gateway、docs 仓库须按 `deploy/versions.lock` 并列检出。配置由 `.env.example` 建立；四个业务服务必须显式提供各自 DATABASE_URL，签发私钥仅归账号服务。真实配置、凭据与数据库导出不提交。
+主仓与 auth、community、storage、docs、mcp、skills 仓库须按 `deploy/versions.lock` 并列检出。配置由 `.env.example` 建立；四个业务服务必须显式提供各自 DATABASE_URL，签发私钥仅归账号服务。真实配置、凭据与数据库导出不提交。
 
 - 源码部署入口：`deploy/deploy.sh prod`；预构建发布入口：`deploy/deploy.sh pull`。
 - 预构建发布使用同 SHA 的成功 CI/CodeQL/Release 清单，后端、前端和迁移器按摘要运行，兄弟服务按版本锁构建。

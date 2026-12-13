@@ -22,8 +22,8 @@ x-logging: &default-logging
 services:
   # --------------------------------------------------------------------------
   # 0. 边缘网关 (Nginx) — 统一入口：按前缀分流到各自治服务
-  #    路由矩阵就是挂进来的 ./nginx.conf（唯一生效来源）；metafusion-api-gateway 仓库
-  #    只保留切流自检脚本，它自己的 nginx.conf 不参与部署。
+  #    路由矩阵就是挂进来的 ./nginx.conf（唯一生效来源）。
+  #    分流验收脚本 scripts/cutover-check.sh 随本仓发布。
   # --------------------------------------------------------------------------
   gateway:
     logging: *default-logging

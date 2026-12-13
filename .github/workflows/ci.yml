@@ -263,10 +263,12 @@ jobs:
           python3 -m pip install --quiet pyyaml
           python3 scripts/check_deploy.py
           python3 scripts/check_deploy.py --selftest
-      # 下面两个脚本只用标准库，不需要网络与 docker：网关矩阵是唯一入口的“线上真图”，
+      # 网关脚本仅做离线自检，不需要网络与 docker：网关矩阵是唯一入口的“线上真图”，
       # 它与文档 §2 表、与各仓库版本锁的关系只能靠机器守（2026-09 审计 §6）。
-      - name: 网关矩阵 ↔ 文档 §2 表一致性
+      - name: 网关验收脚本自检与路由矩阵一致性
         run: |
+          bash -n scripts/cutover-check.sh
+          bash scripts/cutover-check.sh --self-check
           python3 scripts/check_gateway_matrix.py
           python3 scripts/check_gateway_matrix.py --selftest
       - name: CI 脚本存在性元检查
@@ -282,7 +284,7 @@ jobs:
       # 版本锁与环境变量矩阵需要兄弟仓库源码，放在下面的 cross-repo job：
       # 这里只检出主仓库，跑 check_versions.py 只会逐条 SKIP（审计 ops#9 的“恒 SKIP”）。
   # 跨仓检查：版本锁与环境变量矩阵都要看兄弟仓库源码/提交，因此先把它们按锁检出。
-  # 刻意用独立 job：这一步会 clone 五个仓库，失败原因（锚点取不到 / 编排注入了没人读的变量）
+  # 刻意用独立 job：这一步会按锁检出兄弟仓库，失败原因（锚点取不到 / 编排注入了没人读的变量）
   # 与 compose 语法检查是两件事，混在一起会让"哪个环节红了"变难判。
   cross-repo:
     name: 版本锁与环境变量矩阵（跨仓）

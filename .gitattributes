@@ -1,5 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+scripts/cutover-check.sh text eol=lf
 
 # Migration checksums must be independent of the checkout platform.
 backend/migrations/* text eol=lf

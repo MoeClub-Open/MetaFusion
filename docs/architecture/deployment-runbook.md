@@ -4,7 +4,7 @@
 
 ## 发布输入
 
-主仓与 auth、community、storage、gateway、docs 仓库平铺在同一父目录，编排按 `deploy/versions.lock` 固定兄弟仓版本。预构建部署使用同 SHA 的 CI、CodeQL 和 Release 成功产物，将 `release-manifest` 构件放到主仓根 `release-manifest.yaml`。
+主仓与 auth、community、storage、docs、mcp 及用于跨仓检查的 skills 仓库平铺在同一父目录。网关配置和验收脚本随主仓发布，编排按 `deploy/versions.lock` 固定兄弟仓版本。预构建部署使用同 SHA 的 CI、CodeQL 和 Release 成功产物，将 `release-manifest` 构件放到主仓根 `release-manifest.yaml`。
 
 ```bash
 python3 scripts/check_versions.py
@@ -55,7 +55,7 @@ IMAGE_TAG=sha-<short-sha> deploy/deploy.sh pull
 
 - `/api/version` 的完整 SHA、容器 `Config.Image` 与清单一致，版本锁无未解释的缺席项。
 - 账本无 PENDING、DIRTY、MODIFIED 或未验证摘要；definitions ETag、规则及人工配置符合预期，受影响旧行和修订指纹保持。
-- 各服务 `/ready` 就绪，网关仓 `scripts/cutover-check.sh` 验证标记头与归属。宿主未发布业务端口时，服务 URL 取实际容器网络地址，不能使用默认 127.0.0.1。
+- 各服务 `/ready` 就绪，在主仓执行 `GATEWAY=https://<host> bash scripts/cutover-check.sh` 验证标记头与归属（替换为实际网关地址）。宿主未发布业务端口时，设置 `AUTH_URL`、`COMMUNITY_URL`、`STORAGE_URL`、`CATALOG_URL` 为实际容器网络地址。未设 `GATEWAY` 时只检查直连，不验证分流。
 - 目录 `/health.search_ready=true`，实际关键词加结构/动态字段过滤及 next_cursor 翻页成功。`/ready` 只证明 PostgreSQL 可用，不能代替搜索验收。
 - 页面和对应写入路径按改动范围验证。浏览器夹具不能证明真实保存成功，回读须匹配实际对象和版本。
 

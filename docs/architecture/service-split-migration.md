@@ -10,7 +10,7 @@
 | auth | 账号、会话、令牌、OAuth2/OIDC、权限组和开发者中心；auth.* | 账号 API、自助应用与管理台 | metafusion-auth |
 | community | 论坛、短评、合集、收藏和私信；community.* | 互动 API 与管理台 | metafusion-community |
 | storage | 文件、哈希、去重、上传、绑定和访问控制；storage.* | 存储 API 与管理台 | metafusion-storage |
-| gateway | 同域入口、分流、限流和安全响应头；无业务数据 | `/`、`/docs` 与 API | 本仓 deploy/nginx.conf；metafusion-api-gateway 提供验收脚本 |
+| gateway | 同域入口、分流、限流和安全响应头；无业务数据 | `/`、`/docs` 与 API | 本仓 deploy/nginx.conf 和 scripts/cutover-check.sh |
 | docs | 用户教程与 API 文档；无业务数据 | `/docs` | metafusion-docs |
 | skills | 编目操作与身份判断规则；非运行时 | 无 | metafusion-skills |
 
@@ -48,7 +48,7 @@
 | mcp | `/mcp`、`/mcp/*` | 独立云端 MCP、授权与权限管理，业务调用转现有 API |
 | mcp | `/.well-known/oauth-protected-resource/mcp`、`/.well-known/oauth-authorization-server/mcp/oauth` | MCP OAuth 发现，不与账号 OIDC 混用 |
 
-`/api/users/*` 有多种归属，不能按顶层前缀整体改上游。网关仓 `cutover-check.sh` 检查服务标记头，主仓 `scripts/check_gateway_matrix.py` 检查路径登记、归属和限流，`scripts/check_versions.py` 检查组合版本。新增路径须同步具体分流与契约检查，不能靠目录兜底掩盖漏项。
+`/api/users/*` 有多种归属，不能按顶层前缀整体改上游。主仓 `scripts/cutover-check.sh` 检查服务标记头，`scripts/check_gateway_matrix.py` 检查路径登记、归属和限流，`scripts/check_versions.py` 检查组合版本。新增路径须同步具体分流与契约检查，不能靠目录兜底掩盖漏项。
 
 ### 管理中心与服务工作区
 

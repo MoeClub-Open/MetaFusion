@@ -39,6 +39,8 @@ jobs:
         run: |
           python3 -m pip install --quiet pyyaml
           python3 scripts/check_deploy.py
+          bash -n scripts/cutover-check.sh
+          bash scripts/cutover-check.sh --self-check
           python3 scripts/check_gateway_matrix.py
           python3 scripts/check_ci_scripts.py
       - name: 版本锁检查（缺席兄弟仓逐条记录，不静默跳过）
