@@ -2991,5 +2991,22 @@
   "deskLinks.category": "关系类别",
   "deskLinks.via": "通过字段引用",
   "deskLinks.peer": "对端种类",
-  "deskLinks.dateError": "请输入有效的年份、年月或日期。"
+  "deskLinks.dateError": "请输入有效的年份、年月或日期。",
+  "editor.canvas.list": "列表",
+  "editor.canvas.hint": "选择连线查看属性，选择节点查看条目。",
+  "editor.canvas.connect": "新建连线",
+  "editor.canvas.resume": "继续添加关系",
+  "editor.canvas.pinned": "已选对端",
+  "editor.canvas.draft": "请先完成或取消下方正在添加的关系。",
+  "releaseTree.title": "发行结构树",
+  "releaseTree.hint": "展开查看发行、载体、曲目和录音。用铅笔就地编辑，所有修改随当前条目一起保存到副本。",
+  "releaseTree.pending": "结构树修改 · {count} 条",
+  "releaseTree.fold": "全部收起",
+  "releaseTree.undo": "撤销本行",
+  "releaseTree.position": "排序值请输入非负整数。",
+  "releaseTree.limit": "一次最多保存 100 项修改。请减少本次修改的对象数量。",
+  "releaseTree.open": "打开完整编辑器",
+  "releaseTree.shared": "修改的是录音本身，所有收录它的曲目都会显示新题名。",
+  "releaseTree.empty": "没有下级条目",
+  "releaseTree.conflict": "「{name}」已变更。请重新载入副本，在结构树修改中核对并撤销这一行，再按最新内容编辑。"
 }

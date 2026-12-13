@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "antd";
 import { ArrowUpRight, Check, ChevronRight, FilePenLine, FileText, FolderGit2, GitCompare, Images,
-  ListTree, Network, PanelRight, Save, SlidersHorizontal, type LucideIcon } from "lucide-react";
+  Disc3, ListTree, Network, PanelRight, Save, SlidersHorizontal, type LucideIcon } from "lucide-react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { getFieldName, getKindName, getRelationName, useDefinitions } from "@/lib/definitions";
 import type { Workspace, WorkspaceObject } from "@/lib/api/collaboration";
@@ -14,7 +14,7 @@ import { editorChanges, editorObjectHref, type EditorChange } from "./editorChan
 import styles from "./EditorDesk.module.css";
 
 const sectionIcons: Record<string, LucideIcon> = {
-  basic: FilePenLine, article: FileText, structure: ListTree, attributes: SlidersHorizontal, media: Images, relations: Network,
+  basic: FilePenLine, article: FileText, structure: ListTree, tree: Disc3, attributes: SlidersHorizontal, media: Images, relations: Network,
 };
 
 type DeskProps = {
@@ -24,6 +24,7 @@ type DeskProps = {
   workspace: Workspace;
   assetContext?: CatalogAssetContext;
   pendingCount: number;
+  treeCount: number;
   dirty: boolean;
   saving: boolean;
   saved: boolean;
@@ -35,24 +36,34 @@ type DeskProps = {
 };
 
 /** 保持单一编辑器实例。分区切换只改变可见性，打开副本对象才切换文档。 */
-export function EditorDesk({ editorId, entity, baseline, workspace, assetContext, pendingCount,
+export function EditorDesk({ editorId, entity, baseline, workspace, assetContext, pendingCount, treeCount,
   dirty, saving, saved, saveDisabled, sections, active, onSelect, children }: DeskProps) {
   const { t, locale } = useI18n();
   const { definitions, kinds } = useDefinitions();
   const [inspect, setInspect] = useState(false);
   const [diff, setDiff] = useState<WorkspaceObject | "local">();
   const changes = useMemo(() => editorChanges(baseline, entity, pendingCount), [baseline, entity, pendingCount]);
+  const changeCount = changes.length + Number(treeCount > 0);
   const objects = useMemo(() => workspace.objects.filter((obj) => obj.target === "entity" && obj.document), [workspace]);
   const staged = useMemo(() => workspace.objects.filter((obj) => obj.dirty), [workspace]);
   // 窄屏直接落在「关系」或从页尾翻到下一分区时，横向滚动条也需跟上选中项。
   useEffect(() => {
     const tab = document.getElementById(`${editorId}-${active}-tab`);
     const rail = tab?.parentElement;
-    if (!tab || !rail || rail.scrollWidth <= rail.clientWidth) return;
-    const area = rail.getBoundingClientRect(), item = tab.getBoundingClientRect();
-    if (item.left < area.left) rail.scrollLeft += item.left - area.left;
-    else if (item.right > area.right) rail.scrollLeft += item.right - area.right;
-  }, [active, editorId]);
+    if (!tab || !rail) return;
+    const reveal = () => {
+      if (rail.scrollWidth <= rail.clientWidth) return;
+      const area = rail.getBoundingClientRect(), item = tab.getBoundingClientRect();
+      if (item.left < area.left) rail.scrollLeft += item.left - area.left;
+      else if (item.right > area.right) rail.scrollLeft += item.right - area.right;
+    };
+    reveal();
+    // 跨过三栏断点或切换界面语言后，当前分区仍需在横向导航的可见区内。
+    const observer = new ResizeObserver(reveal);
+    observer.observe(rail);
+    observer.observe(tab);
+    return () => observer.disconnect();
+  }, [active, editorId, locale]);
   const currentTitle = entity.title.trim() || t("editor.untitled");
   const kind = getKindName(kinds, entity.kind, locale);
   const workspaceLabel = workspace.name || t("collaboration.unnamedWorkspace");
@@ -92,7 +103,7 @@ export function EditorDesk({ editorId, entity, baseline, workspace, assetContext
         }}>
         <Icon size={15} aria-hidden />
         {section.label}
-        {changes.some((item) => item.section === section.id) && <span className="size-1.5 rounded-full bg-primary" aria-label={t("editor.unsaved")} />}
+        {((section.id === "tree" && treeCount > 0) || changes.some((item) => item.section === section.id)) && <span className="size-1.5 rounded-full bg-primary" aria-label={t("editor.unsaved")} />}
       </button>;
     })}
   </div>;
@@ -127,7 +138,7 @@ export function EditorDesk({ editorId, entity, baseline, workspace, assetContext
       </span>
       <button type="button" className={styles.inspectButton} aria-label={t("editor.desk.inspector")}
         aria-expanded={inspect} aria-controls={`${editorId}-inspect`} onClick={() => setInspect((value) => !value)}>
-        <PanelRight size={16} aria-hidden />{changes.length > 0 && <span>{changes.length}</span>}
+        <PanelRight size={16} aria-hidden />{changeCount > 0 && <span>{changeCount}</span>}
       </button>
       <Button type="primary" htmlType="submit" icon={<Save size={15} />} disabled={saveDisabled} loading={saving}>
         {t(saving ? "catalog.saving" : "collaboration.editor.save")}
@@ -154,8 +165,11 @@ export function EditorDesk({ editorId, entity, baseline, workspace, assetContext
           {entity.id && <p className="select-all break-all font-mono text-[11px] text-text-muted">{entity.id}</p>}
         </section>
         <section className={styles.group}>
-          <h3>{t("editor.desk.unsaved")}<span>{changes.length}</span></h3>
-          {!changes.length && <p className="text-xs text-text-muted">{t(saved ? "collaboration.editor.saved" : "collaboration.noChanges")}</p>}
+          <h3>{t("editor.desk.unsaved")}<span>{changeCount}</span></h3>
+          {!changeCount && <p className="text-xs text-text-muted">{t(saved ? "collaboration.editor.saved" : "collaboration.noChanges")}</p>}
+          {treeCount > 0 && <button type="button" onClick={() => select("tree")} className={styles.line}>
+            <Disc3 size={14} /><span className="flex-1">{t("releaseTree.pending", { count: treeCount })}</span><ChevronRight size={13} />
+          </button>}
           {changes.map((item) => <button type="button" key={JSON.stringify(item)}
             onClick={() => select(item.section, item)} className={styles.line}>
             <span className="min-w-0 flex-1 break-words">{labelFor(item)}</span>

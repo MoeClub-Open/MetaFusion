@@ -14,12 +14,14 @@ import { EntityPicker, FieldInput } from "@/components/catalog/Fields";
 import { FieldValue } from "@/components/catalog/TemplateAttributeSections";
 import { ConfirmDialog } from "@/components/oauth/ConfirmDialog";
 import {
-  Plus, Trash2, Pencil, ArrowLeftRight, AlertCircle, ChevronUp, ChevronDown, ArrowRight, ArrowLeft, ChevronLeft, ChevronRight, RefreshCw,
+  Plus, Trash2, Pencil, ArrowLeftRight, AlertCircle, ChevronUp, ChevronDown, ArrowRight, ArrowLeft, ChevronLeft, ChevronRight, RefreshCw, List, Network,
 } from "lucide-react";
 import { Combobox } from "@/components/ui/Combobox";
 import { fetchApi } from "@/lib/api/client";
 import { useTitleDisplayOrder } from "@/hooks/useTitleDisplayOrder";
 import { Select } from "@/components/ui/Select";
+import { RelationCanvas } from "./RelationCanvas";
+import { optionsForPeer, relationEndpoints } from "./canvasEdges";
 import {
   loadEditorRelations, prepareRelationWrite, relationMove, relationPeers, relationSearchText, relationWorkspaceItems,
   type EditorRelation as Relation,
@@ -45,6 +47,8 @@ interface Props {
   /** 新建条目首次保存之前为空。 */
   entityId?: string;
   entityKind: string;
+  entityTitle?: string;
+  initialView?: "list" | "canvas";
   drafts?: RelationDraft[];
   onDraftsChange?: (next: RelationDraft[]) => void;
 }
@@ -63,7 +67,8 @@ const optionKey = (o: TypeOption) => `${o.code}|${o.forward ? "f" : "r"}`;
  * 关系可携带的属性字段由关系定义的 fields 声明，创建与编辑共用同一套动态表单；
  * 同一副本中的并发写入受工作副本版本控制。
  */
-export function RelationEditorField({ active = true, workspaceId, workspaceVersion, onWorkspaceChange, entityId, entityKind, drafts, onDraftsChange }: Props) {
+export function RelationEditorField({ active = true, workspaceId, workspaceVersion, onWorkspaceChange, entityId, entityKind,
+  entityTitle, initialView = "list", drafts, onDraftsChange }: Props) {
   const { t, locale } = useI18n();
   const { definitions: defs } = useDefinitions();
   const { user } = useAuth();
@@ -72,6 +77,8 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
   const [direction, setDirection] = useState("");
   const [relationType, setRelationType] = useState("");
   const [page, setPage] = useState(1);
+  const [view, setView] = useState(initialView);
+  useEffect(() => { setView(initialView); }, [initialView, entityId, workspaceId]);
   const workspace = React.useRef<Workspace | null>(null);
   const scopeRequests = React.useRef(new AbortController());
   const loadRequests = React.useRef<AbortController | null>(null);
@@ -94,6 +101,14 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
   const [addType, setAddType] = useState("");
   const [addTarget, setAddTarget] = useState("");
   const [addAttrs, setAddAttrs] = useState<Record<string, any>>({});
+  const addPanel = React.useRef<HTMLDivElement>(null);
+  const [pinnedPeer, setPinnedPeer] = useState("");
+  const resetAdd = () => {
+    setPinnedPeer("");
+    setAddType("");
+    setAddTarget("");
+    setAddAttrs({});
+  };
   const [editing, setEditing] = useState<Relation | null>(null);
   const editPanel = React.useRef<HTMLElement>(null);
   const [editAttrs, setEditAttrs] = useState<Record<string, any>>({});
@@ -216,9 +231,7 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
     setEditing(null);
     setPendingRemove(null);
     setEditAttrs({});
-    setAddType("");
-    setAddTarget("");
-    setAddAttrs({});
+    resetAdd();
     setError("");
     return () => { controller.abort(); loadGeneration.current += 1; };
   }, [entityId, workspaceId, user?.id]);
@@ -251,7 +264,20 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
     return out;
   }, [defs, entityKind]);
 
-  const selected = typeOptions.find((o) => optionKey(o) === addType);
+  // 从画布连到指定条目时仅提供该种类可用的正反向关系。不能解析对端时不放宽范围。
+  const availableTypes = optionsForPeer(typeOptions, pinnedPeer ? peers[pinnedPeer]?.kind ?? "" : undefined);
+  const selected = availableTypes.find((o) => optionKey(o) === addType);
+  const hasAddDraft = !!(addType || addTarget || pinnedPeer);
+  const focusAdd = (peerId?: string) => {
+    if (peerId && !hasAddDraft) {
+      setPinnedPeer(peerId);
+      setAddTarget(peerId);
+    }
+    requestAnimationFrame(() => {
+      addPanel.current?.scrollIntoView({ block: "center" });
+      addPanel.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')?.focus({ preventScroll: true });
+    });
+  };
   // 关系定义声明的可携带属性字段（definitions.fields 引用），无声明则不出现表单。
   const relationFieldCodes = (code: string): string[] => defs?.relations?.[code]?.fields || [];
 
@@ -263,7 +289,7 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
     });
 
   const submit = async () => {
-    if (uncertainCreate || !selected || !addTarget) return;
+    if (!canWrite || uncertainCreate || !selected || !addTarget || busy || loading || editing) return;
     // 新实体还没有副本 ID，先与实体表单一起保存。
     if (pendingMode) {
       const missingDraft = missingRequired(selected.code, addAttrs);
@@ -288,12 +314,11 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
           attributes: addAttrs,
         },
       ]);
-      setAddType("");
-      setAddTarget("");
-      setAddAttrs({});
+      resetAdd();
       setError("");
       return;
     }
+    if (!entityId) return;
     const missing = missingRequired(selected.code, addAttrs);
     if (missing.length > 0) {
       setError(
@@ -317,15 +342,12 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
     try {
       const relation = {
         type: selected.code,
-        source_id: selected.forward ? entityId : addTarget,
-        target_id: selected.forward ? addTarget : entityId,
+        ...relationEndpoints(entityId, addTarget, selected.forward),
         position: nextPosition,
         attributes: addAttrs,
       };
       if (!await stage([{target:"relation",action:"create",ref:"relation",document:relation}])) return;
-      setAddType("");
-      setAddTarget("");
-      setAddAttrs({});
+      resetAdd();
       if (!workspaceChange.current) await load();
     } catch (e) {
       if ((e as Error).message === "workspace_write_uncertain") {
@@ -406,13 +428,18 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
     }
   };
 
+  const askRemove = (relation: Relation) => {
+    removeWorkspace.current = workspace.current;
+    setPendingRemove(relation);
+  };
+
   const friendly = (msg: string) => msg === "forbidden" ? t("editor.relation.forbidden")
     : msg === "workspace_conflict" ? t("collaboration.editor.conflict") : msg;
 
   const peerLabel = (id: string) => {
     const p = peers[id];
-    if (!p) return id.slice(0, 8);
-    return title(p, locale, titleOrder) || p.title || id.slice(0, 8);
+    if (!p) return id.slice(-8);
+    return title(p, locale, titleOrder) || p.title || id.slice(-8);
   };
 
   const peerHref = (id: string) => {
@@ -429,9 +456,7 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
   const reload = () => {
     if (uncertainCreate) {
       verifyingCreate.current = true;
-      setAddType("");
-      setAddTarget("");
-      setAddAttrs({});
+      resetAdd();
     }
     void load();
   };
@@ -503,9 +528,10 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, pages);
   const displayed = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-  const locked = busy || loading || !!editing || uncertainCreate;
+  const locked = busy || loading || !!editing || !!pendingRemove || uncertainCreate;
   const actionClass = "mf-focus inline-flex size-8 shrink-0 items-center justify-center p-0! text-text-body hover:text-primary disabled:opacity-30";
   const directionLabel = (forward: boolean) => t(forward ? "editor.relationDesk.outgoing" : "editor.relationDesk.incoming");
+  const subjectName = entityTitle?.trim() || (entityId && peerLabel(entityId)) || t("editor.untitled");
 
   // 无实体 ID 时由实体表单提供待保存队列。
   if (!entityId && !pendingMode) {
@@ -565,12 +591,31 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
         </div>
       )}
 
+      {entityId && (
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex gap-1" role="group" aria-label={t("relationView.switch")}>
+            {([["list", List, t("editor.canvas.list")], ["canvas", Network, t("entity.page.viewGraph")]] as const)
+              .map(([mode, Icon, label]) => (
+                <button type="button" key={mode} aria-pressed={view === mode} onClick={() => setView(mode)}
+                  className={`mf-focus inline-flex min-h-8 items-center gap-1.5 text-xs! ${view === mode ? "border-primary! bg-primary/10! text-primary!" : ""}`}>
+                  <Icon size={14} aria-hidden />{label}
+                </button>
+              ))}
+          </div>
+          {canWrite && <button className="mf-focus inline-flex min-h-8 items-center gap-1.5 text-xs!" type="button"
+            disabled={locked} onClick={() => focusAdd()}>
+            <Plus size={14} aria-hidden />{hasAddDraft ? t("editor.canvas.resume") : t("editor.relation.add")}
+          </button>}
+        </div>
+      )}
+
       {editing && canWrite && (
         <section ref={editPanel} tabIndex={-1} className="my-2 scroll-mt-36 rounded-control border border-primary/40 bg-primary/5 p-3">
           <h3 className="flex flex-wrap items-center gap-2 break-words text-sm font-semibold">
             <Pencil className="size-4 text-primary" aria-hidden />
             {getRelationName(defs, editing.type, editing.source_id === entityId, locale)}
             <span>{peerLabel(editing.source_id === entityId ? editing.target_id : editing.source_id)}</span>
+            <code title={editing.id} className="text-xs font-normal text-text-muted">{editing.id.slice(-8)}</code>
           </h3>
           {attrInputs(editing.type, editAttrs, setEditAttrs)}
           <div className="mt-3 flex gap-2">
@@ -586,7 +631,7 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
 
       {!pendingMode && (loading ? (
         <p className="text-sm text-text-muted" role="status">{t("catalog.loading")}</p>
-      ) : !items.length ? (
+      ) : !items.length && (view !== "canvas" || error) ? (
         !error && <div className="flex items-center justify-between gap-2 text-sm text-text-muted">
           {t("editor.relation.none")}
           <button type="button" className={actionClass} disabled={locked} aria-label={t("common.refresh")} onClick={reload}><RefreshCw className="size-3.5" /></button>
@@ -627,7 +672,16 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
               <RefreshCw className="size-3.5" />
             </button>
           </div>
-          {!displayed.length ? <p className="py-3 text-sm text-text-muted">{t("relations.filterEmpty")}</p> : (
+          {view === "canvas" && entityId ? <>
+            {!displayed.length && <p className="text-sm text-text-muted">{t(items.length ? "relations.filterEmpty" : "editor.relation.none")}</p>}
+            <RelationCanvas key={JSON.stringify([entityId, workspaceId, currentPage, search, direction, relationType])}
+              subjectId={entityId} subjectName={subjectName} subjectKind={entityKind}
+              rows={displayed} peers={peers} peerLabel={peerLabel} peerHref={peerHref}
+              summary={attrSummary} canWrite={canWrite} locked={locked || hasAddDraft}
+              canConnect={(id) => !!peers[id]?.kind && !!optionsForPeer(typeOptions, peers[id].kind).length}
+              onConnect={focusAdd} onEdit={startEdit} onRemove={askRemove} />
+            {hasAddDraft && <p className="text-xs text-text-muted">{t("editor.canvas.draft")}</p>}
+          </> : !displayed.length ? <p className="py-3 text-sm text-text-muted">{t("relations.filterEmpty")}</p> : (
             <ul className="divide-y divide-line-subtle rounded-control border border-line">
               {displayed.map(({ r, forward, label, peerId }) => {
                 const group = groups.get(r.id)!;
@@ -668,7 +722,7 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
                           </button>
                         )}
                         <button type="button" className={`${actionClass} hover:text-danger`} title={deleteLabel} aria-label={deleteLabel}
-                          disabled={locked} onClick={() => { removeWorkspace.current = workspace.current; setPendingRemove(r); }}>
+                          disabled={locked} onClick={() => askRemove(r)}>
                           <Trash2 className="size-3.5" aria-hidden />
                         </button>
                       </div>
@@ -693,18 +747,25 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
 
       {/* 添加行：无写权限时整块不渲染（改为只读说明）。 */}
       {canWrite ? (
-      <div className="@container mt-3 space-y-2 border-t border-line pt-3">
+      <div ref={addPanel} className="@container mt-3 space-y-2 border-t border-line pt-3" inert={busy || uncertainCreate}>
+        {hasAddDraft && <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="min-w-0 break-words text-text-muted">
+            {pinnedPeer ? `${t("editor.canvas.pinned")} · ${peerLabel(pinnedPeer)} · ${pinnedPeer.slice(-8)}` : t("editor.relation.add")}
+          </span>
+          <button type="button" className="mf-focus shrink-0 text-xs!" onClick={resetAdd}>{t("common.cancel")}</button>
+        </div>}
         <div className="grid gap-2 @lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto] @lg:items-end">
           <label className="block text-sm">
             {t("editor.relation.addType")}
             <Combobox
               value={addType}
               onChange={(x) => {
+                if (x === addType) return;
                 setAddType(x);
-                setAddTarget("");
+                setAddTarget(pinnedPeer);
                 setAddAttrs({});
               }}
-              options={typeOptions.map((o) => {
+              options={availableTypes.map((o) => {
                 const name = getRelationName(defs, o.code, o.forward, locale);
                 return {
                   value: optionKey(o),
@@ -719,7 +780,7 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
           </label>
           <div className="text-sm">
             {t("editor.relation.addTarget")}
-            {selected && (
+            {pinnedPeer ? <p className="truncate py-1.5 font-medium text-text-strong" title={pinnedPeer}>{peerLabel(pinnedPeer)}</p> : selected && (
               <EntityPicker
                 kinds={selected.targetKinds}
                 value={addTarget}
@@ -729,7 +790,7 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
           </div>
           <button
             type="button"
-            disabled={locked || !addType || !addTarget || (!!entityId && !workspace.current)}
+            disabled={locked || !selected || !addTarget || (!!entityId && !workspace.current)}
             onClick={submit}
             className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
           >
@@ -737,6 +798,9 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
             {t(pendingMode ? "editor.relation.addPending" : "editor.relation.add")}
           </button>
         </div>
+        {pinnedPeer && selected && <div className="break-words text-xs text-text-body">
+          {selected.forward ? subjectName : peerLabel(pinnedPeer)} → {getRelationName(defs, selected.code, true, locale)} → {selected.forward ? peerLabel(pinnedPeer) : subjectName}
+        </div>}
         {selected && attrInputs(selected.code, addAttrs, setAddAttrs)}
       </div>
       ) : (
@@ -752,7 +816,7 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
             label: defs?.relations?.[pendingRemove.type]
               ? getRelationName(defs, pendingRemove.type, pendingRemove.source_id === entityId, locale)
               : pendingRemove.type,
-            peer: peerLabel(pendingRemove.source_id === entityId ? pendingRemove.target_id : pendingRemove.source_id),
+            peer: `${peerLabel(pendingRemove.source_id === entityId ? pendingRemove.target_id : pendingRemove.source_id)} · ${pendingRemove.id.slice(-8)}`,
           })}
           confirmLabel={t("common.delete")}
           busy={busy}

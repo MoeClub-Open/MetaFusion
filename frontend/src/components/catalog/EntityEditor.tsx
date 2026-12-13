@@ -18,6 +18,9 @@ import { EntityCover } from "@/components/common/EntityCover";
 import { catalogPicturePreviewUrl, extractDocumentAssetIds, type CatalogAssetContext } from "@/lib/catalogAssetPreview";
 import { LanguagePicker } from "@/components/common/LanguagePicker";
 import { RelationEditorField, type RelationDraft } from "@/components/editor/RelationEditorField";
+import { ReleaseTree } from "@/components/editor/ReleaseTree";
+import { canExpandRelease } from "@/components/editor/releaseTreeData";
+import { prepareTreeWrite, treeDraftError, TreeConflict, type TreeDrafts } from "@/components/editor/releaseTreeEdits";
 import { Select } from "@/components/ui/Select";
 import { Combobox } from "@/components/ui/Combobox";
 import { effectiveSchemeFields, getKindName, getTermName, matchSchemes, resolveKindOptions, templatesForEntity, useDefinitions } from "@/lib/definitions";
@@ -120,6 +123,8 @@ export function EntityEditor({
   }, [defs, kindKey, mediumFormat]);
   // 尚未分配 id 的新条目关系与实体一起保存到副本。
   const [pendingRelations, setPendingRelations] = useState<RelationDraft[]>([]);
+  const [treeDrafts, setTreeDrafts] = useState<TreeDrafts>(() => new Map());
+  const [relationView, setRelationView] = useState<"canvas" | "list">("list");
   const baseEntity = useRef(base || initial);
   const [workspace, setWorkspace] = useState<Workspace>();
   const [workspaceUser, setWorkspaceUser] = useState("");
@@ -151,7 +156,7 @@ export function EntityEditor({
     baselineRef.current = selected;
     setE(selected);
   }, [initialKind, kindOptions, e, pendingRelations]);
-  const dirty = pendingRelations.length > 0 || JSON.stringify(baselineRef.current) !== JSON.stringify(e);
+  const dirty = treeDrafts.size > 0 || pendingRelations.length > 0 || JSON.stringify(baselineRef.current) !== JSON.stringify(e);
   useEffect(() => {
     if (!dirty) return;
     const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
@@ -203,6 +208,8 @@ export function EntityEditor({
     setUploadError("");
     if (!userId) return () => { active = false; request.abort(); };
     const params = new URLSearchParams(window.location.search);
+    setTreeDrafts(new Map());
+    setRelationView(params.get("view") === "canvas" ? "canvas" : "list");
     setRequestedSection(params.get("section") || initialSection);
     const requestedWorkspace = params.get("workspace");
     const entityId = initial?.id || params.get("entity") || undefined;
@@ -601,9 +608,16 @@ export function EntityEditor({
           position:d.position,attributes:d.attributes,
         }});
       }
-      if (!operations.length) { setError(t("editor.noChanges")); return; }
-      const result = await stageEditingWorkspace(workspace, operations, sessionRequest.current?.signal);
-      if (viewerRef.current !== userId) return;
+      if (!operations.length && !treeDrafts.size) { setError(t("editor.noChanges")); return; }
+      const issue = treeDrafts.size ? treeDraftError(treeDrafts, operations.length) : undefined;
+      if (issue) { setRequestedSection("tree"); setError(t(issue)); return; }
+      const signal = sessionRequest.current?.signal;
+      const prepared = await prepareTreeWrite(workspace, treeDrafts, operations, signal);
+      if (signal?.aborted || viewerRef.current !== userId) return;
+      // 签出成功而后续保存失败时，保留新副本版本和本地输入以便重试。
+      if (prepared.snapshot !== workspace) setWorkspace(prepared.snapshot);
+      const result = await stageEditingWorkspace(prepared.snapshot, prepared.operations, signal);
+      if (signal?.aborted || viewerRef.current !== userId) return;
       const entityId = e.id || result.refs.entity;
       const document = result.workspace.objects.find((object) => object.target === "entity" && object.id === entityId)?.document;
       if (!document) throw new Error("workspace_object_not_found");
@@ -611,6 +625,7 @@ export function EntityEditor({
       baseEntity.current = out;
       setE(out);
       setWorkspace(result.workspace);
+      setTreeDrafts(new Map());
       setPendingRelations([]);
       baselineRef.current = out;
       setSaved(true);
@@ -621,6 +636,11 @@ export function EntityEditor({
       window.history.replaceState(window.history.state, "", url);
     } catch (err) {
       if (viewerRef.current !== userId) return;
+      if (err instanceof TreeConflict) {
+        setRequestedSection("tree");
+        setError(t("releaseTree.conflict", { name: err.entity.title + " · " + err.entity.id?.slice(-8) }));
+        return;
+      }
       if ((err as Error).message === "workspace_write_uncertain") {
         setUncertainCreate(true);
         setError(t("collaboration.editor.uncertainSave"));
@@ -687,6 +707,7 @@ export function EntityEditor({
     { id: "basic", label: t("editor.section.basic") },
     { id: "article", label: t("catalog.article.body") },
     ...(hasStructure ? [{ id: "structure", label: t("editor.section.structure") }] : []),
+    ...(canExpandRelease(e) ? [{ id: "tree", label: t("releaseTree.title") }] : []),
     ...(applicableFields.length || Object.keys(e.attributes).length ? [{ id: "attributes", label: t("catalog.attributes") }] : []),
     { id: "media", label: t("editor.section.media") },
     { id: "relations", label: t("editor.section.relations") },
@@ -723,7 +744,7 @@ export function EntityEditor({
       style={{ "--cv-editor-top": initial ? "calc(var(--mf-header-h) + 3rem)" : "var(--mf-header-h)" } as React.CSSProperties}>
       <fieldset disabled={busy || !!localMerge || uploadingIndex !== null} inert={busy || !!localMerge || uploadingIndex !== null} className="contents">
       <EditorDesk editorId={editorId} entity={e} baseline={baselineRef.current} workspace={workspace}
-        assetContext={workspaceAssetContext} pendingCount={pendingRelations.length}
+        assetContext={workspaceAssetContext} pendingCount={pendingRelations.length} treeCount={treeDrafts.size}
         dirty={dirty} saving={busy} saved={saved} saveDisabled={busy || uploadingIndex !== null || uncertainCreate}
         sections={editorSections} active={activeSection} onSelect={changeSection}>
       <div className="cv-form">
@@ -733,6 +754,12 @@ export function EntityEditor({
         {!uncertainCreate && <button type="button" disabled={busy} onClick={() => void mergeLocalChanges()}>{t("collaboration.editor.reload")}</button>}
       </div>
       {uploadingIndex !== null && <p className="cv-hint" role="status">{t("editor.pictureUploading", { progress: uploadProgress })}</p>}
+      </div>
+      {canExpandRelease(e) && <EditorPanel name="tree" active={activeSection} editorId={editorId}>
+        <ReleaseTree key={workspace.id + e.id} root={e} workspace={workspace} active={activeSection === "tree"}
+          drafts={treeDrafts} setDrafts={setTreeDrafts} />
+      </EditorPanel>}
+      <div className="cv-form">
       <EditorPanel name="basic" active={activeSection} editorId={editorId}>
       <fieldset>
         <legend>{t("catalog.identity")}</legend>
@@ -1188,6 +1215,8 @@ export function EntityEditor({
       {/* 关系与实体共用服务器工作副本。 */}
       <EditorPanel name="relations" active={activeSection} editorId={editorId}>
       <RelationEditorField
+        entityTitle={e.title}
+        initialView={relationView}
         active={activeSection === "relations"}
         workspaceId={workspace.id}
         workspaceVersion={workspace.version}

@@ -2991,5 +2991,22 @@
   "deskLinks.category": "Relationship class",
   "deskLinks.via": "Referenced via",
   "deskLinks.peer": "Related kind",
-  "deskLinks.dateError": "Enter a valid year, year and month, or date."
+  "deskLinks.dateError": "Enter a valid year, year and month, or date.",
+  "editor.canvas.list": "List",
+  "editor.canvas.hint": "Select a connection to inspect its fields or a node to inspect its record.",
+  "editor.canvas.connect": "New connection",
+  "editor.canvas.resume": "Resume adding relationship",
+  "editor.canvas.pinned": "Selected record",
+  "editor.canvas.draft": "Finish or cancel the relationship below first.",
+  "releaseTree.title": "Release tree",
+  "releaseTree.hint": "Expand releases, media, tracks and recordings. Use the pencil to edit in place. Changes save to the workspace with this record.",
+  "releaseTree.pending": "Tree edits · {count}",
+  "releaseTree.fold": "Collapse all",
+  "releaseTree.undo": "Undo row",
+  "releaseTree.position": "Enter a nonnegative integer for the position.",
+  "releaseTree.limit": "You can save up to 100 operations at once. Reduce the number of edited records.",
+  "releaseTree.open": "Open full editor",
+  "releaseTree.shared": "This renames the recording for every track that includes it.",
+  "releaseTree.empty": "No child records",
+  "releaseTree.conflict": "“{name}” has changed. Reload the workspace, review and undo this row in Tree edits, then edit the latest record."
 }

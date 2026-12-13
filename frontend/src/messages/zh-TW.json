@@ -2991,5 +2991,22 @@
   "deskLinks.category": "關係類別",
   "deskLinks.via": "透過欄位引用",
   "deskLinks.peer": "對端種類",
-  "deskLinks.dateError": "請輸入有效的年份、年月或日期。"
+  "deskLinks.dateError": "請輸入有效的年份、年月或日期。",
+  "editor.canvas.list": "清單",
+  "editor.canvas.hint": "選取連線檢視屬性，選取節點檢視條目。",
+  "editor.canvas.connect": "新增連線",
+  "editor.canvas.resume": "繼續新增關係",
+  "editor.canvas.pinned": "已選對端",
+  "editor.canvas.draft": "請先完成或取消下方正在新增的關係。",
+  "releaseTree.title": "發行結構樹",
+  "releaseTree.hint": "展開查看發行、載體、曲目和錄音。用鉛筆就地編輯，所有修改隨目前條目一起儲存到副本。",
+  "releaseTree.pending": "結構樹修改 · {count} 筆",
+  "releaseTree.fold": "全部收合",
+  "releaseTree.undo": "復原此列",
+  "releaseTree.position": "排序值請輸入非負整數。",
+  "releaseTree.limit": "一次最多儲存 100 項修改。請減少本次修改的物件數量。",
+  "releaseTree.open": "開啟完整編輯器",
+  "releaseTree.shared": "修改的是錄音本身，所有收錄它的曲目都會顯示新題名。",
+  "releaseTree.empty": "沒有下層條目",
+  "releaseTree.conflict": "「{name}」已變更。請重新載入副本，在結構樹修改中核對並復原此列，再依最新內容編輯。"
 }

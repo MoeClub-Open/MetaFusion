@@ -2991,5 +2991,22 @@
   "deskLinks.category": "関係の分類",
   "deskLinks.via": "参照元フィールド",
   "deskLinks.peer": "相手の種類",
-  "deskLinks.dateError": "有効な年、年月、または日付を入力してください。"
+  "deskLinks.dateError": "有効な年、年月、または日付を入力してください。",
+  "editor.canvas.list": "リスト",
+  "editor.canvas.hint": "線を選ぶと属性を、ノードを選ぶと項目を確認できます。",
+  "editor.canvas.connect": "関係を追加",
+  "editor.canvas.resume": "関係の追加を再開",
+  "editor.canvas.pinned": "選択した相手",
+  "editor.canvas.draft": "先に下の関係を追加するか、キャンセルしてください。",
+  "releaseTree.title": "リリース構成",
+  "releaseTree.hint": "リリース、媒体、トラック、録音を展開できます。鉛筆で編集した内容は現在の項目と一緒に作業コピーに保存されます。",
+  "releaseTree.pending": "構成の変更 · {count} 件",
+  "releaseTree.fold": "すべて折りたたむ",
+  "releaseTree.undo": "この行を元に戻す",
+  "releaseTree.position": "並び順には 0 以上の整数を入力してください。",
+  "releaseTree.limit": "一度に保存できる操作は 100 件までです。変更対象を減らしてください。",
+  "releaseTree.open": "編集画面を開く",
+  "releaseTree.shared": "録音自体の名前を変更すると、それを収録しているすべてのトラックに反映されます。",
+  "releaseTree.empty": "下位項目はありません",
+  "releaseTree.conflict": "「{name}」が更新されました。作業コピーを再読み込みし、構成の変更で対象の行を確認して元に戻し、最新版を編集してください。"
 }

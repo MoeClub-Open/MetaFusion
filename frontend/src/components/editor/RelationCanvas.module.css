@@ -1,0 +1,110 @@
+.canvas {
+  container: relations / inline-size;
+  overflow: hidden;
+  margin-block: .5rem;
+  border: 1px solid var(--line-color);
+  border-radius: var(--radius-control);
+}
+
+/* 中心节点留在视窗内，滚动仅移动对端与边，避免大集合迫使用户反复找中心。 */
+.stage {
+  display: grid;
+  grid-template-columns: minmax(0, 26%) minmax(0, 1fr);
+  align-items: center;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  min-height: 8rem;
+  background-color: var(--bg-color);
+  background-image: radial-gradient(var(--line-color) .75px, transparent 1px);
+  background-size: 16px 16px;
+}
+.wires {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: var(--text-faint-color);
+  stroke-opacity: .58;
+  pointer-events: none;
+  z-index: -1;
+}
+.wires [data-highlight="true"] {
+  stroke: var(--primary-color);
+  stroke-opacity: 1;
+  stroke-width: 2;
+}
+.branches {
+  min-width: 0;
+  max-height: clamp(12rem, 48dvh, 30rem);
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: .5rem .75rem .5rem 15%;
+}
+.branch {
+  display: grid;
+  grid-template-columns: minmax(0, 41%) minmax(0, 50%);
+  justify-content: space-between;
+  align-items: center;
+  min-height: 3.75rem;
+  padding-block: .25rem;
+}
+.edges {
+  display: flex;
+  flex-direction: column;
+  gap: .375rem;
+  min-width: 0;
+}
+.stage button.node, .stage button.edge {
+  color: var(--text-strong-color);
+  background: var(--surface-color);
+  border-color: var(--line-strong-color);
+  padding: .375rem .5rem;
+  min-width: 0;
+}
+.stage button.center {
+  margin-inline-start: .75rem;
+  border-color: var(--primary-color);
+}
+.stage button.node { text-align: start; }
+.node strong, .node span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.node span, .edge small {
+  font-size: .6875rem;
+  color: var(--text-muted-color);
+}
+.stage button.edge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .25rem;
+  min-height: 2.125rem;
+  font-size: .75rem;
+  border-radius: 1.25rem;
+}
+.edge svg { flex-shrink: 0; color: var(--primary-color); }
+.edge[data-forward="false"] svg { color: rgb(var(--accent-rgb)); }
+.edge small { font-family: var(--font-mono, monospace); }
+.stage button:is(.node, .edge)[aria-pressed="true"] {
+  color: var(--primary-color);
+  background: color-mix(in srgb, var(--primary-color) 11%, var(--surface-color));
+  border-color: var(--primary-color);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary-color) 18%, transparent);
+}
+.action { display: inline-flex; align-items: center; gap: .25rem; min-height: 2rem; }
+
+@container relations (width < 30rem) {
+  .stage { grid-template-columns: minmax(0, 25%) minmax(0, 1fr); }
+  .branches { padding-inline: 6% .25rem; }
+  .branch { grid-template-columns: minmax(0, 47%) minmax(0, 48%); }
+  .stage button.center { margin-inline-start: .25rem; }
+  .stage button.node, .stage button.edge { padding-inline: .25rem; }
+  .stage button.edge { flex-wrap: wrap; column-gap: .125rem; border-radius: var(--radius-control); }
+  .edge span { max-width: calc(100% - 1.1rem); }
+  .node span { white-space: normal; overflow-wrap: anywhere; }
+}
