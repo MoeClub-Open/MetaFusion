@@ -11,6 +11,21 @@ import (
 	"github.com/metafusion/metafusion-app/migrations"
 )
 
+func presetBySlug(t *testing.T, slug string) Shelf {
+	t.Helper()
+	shelves, err := shelfSeeds()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sh := range shelves {
+		if sh.Slug == slug {
+			return sh
+		}
+	}
+	t.Fatalf("missing shelf preset: %s", slug)
+	return Shelf{}
+}
+
 // 白名单与求值必须一一对应：validateShelf 放行、求值却没人消费的取值就是空承诺
 // （历史上 `created` 正是如此——写进库等于静默按 updated_at 排序）。
 func TestShelfSortWhitelistMatchesEvaluation(t *testing.T) {
@@ -70,7 +85,7 @@ func TestShelfKindsAndAlbumDefaults(t *testing.T) {
 	r := f.save(Entity{Kind: "release", Title: "Release", Subjects: []Subject{{WorkID: album.ID, Role: "primary"}, {WorkID: song.ID, Role: "compilation", Position: 1}}})
 	m := f.save(Entity{Kind: "medium", Title: "Disc", ReleaseID: r.ID})
 	track := f.save(Entity{Kind: "track", Title: "Track", MediumID: m.ID, Position: 1, Contents: []Inclusion{{ExpressionID: x.ID, Position: 1}}})
-	music := shelfSeeds()[0]
+	music := presetBySlug(t, "music")
 	if got := shelfItemIDs(t, f, ctx, music); !reflect.DeepEqual(got, []string{album.ID}) {
 		t.Fatalf("default music items = %v", got)
 	}
@@ -85,9 +100,40 @@ func TestShelfKindsAndAlbumDefaults(t *testing.T) {
 		{[]string{"expression", "track"}, 2, x.ID},
 	} {
 		sh := Shelf{Query: ShelfQuery{Kinds: tc.kinds}, Sort: "title"}
-		got, err := f.s.getOrEvalShelf(ctx, "test", sh, 1, false)
+		got, err := f.s.getOrEvalShelf(ctx, "test", sh, 1, 0, false)
 		if err != nil || got.total != tc.total || len(got.items) != 1 || got.items[0].ID != tc.first {
 			t.Fatalf("kinds=%v total=%d items=%v err=%v", tc.kinds, got.total, got.items, err)
+		}
+	}
+}
+
+// 翻页仍按该分区的完整规则求值，偏移改变不能污染预览或改变总数。
+func TestShelfFeedPagesKeepCompoundFilters(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	save := func(title, kind, tag string) Entity {
+		return f.save(Entity{Kind: "agent", Title: title, Attributes: map[string]any{
+			"agent_type": kind, "tags": []string{tag},
+		}})
+	}
+	save("A", "person", "live")
+	save("B", "organization", "studio")
+	first := save("C", "organization", "live")
+	second := save("D", "organization", "tour")
+	sh := presetBySlug(t, "films")
+	sh.Slug, sh.Sort = "live-organizers", "title"
+	sh.Query = ShelfQuery{Kinds: []string{"agent"}, Tags: []string{"tour", "live"},
+		VocabTerms: map[string][]string{"agent_type": {"organization"}}}
+	if _, err := f.s.CreateShelf(ctx, sh); err != nil {
+		t.Fatal(err)
+	}
+	for _, page := range []struct {
+		offset int
+		want   string
+	}{{0, first.ID}, {1, second.ID}, {0, first.ID}} {
+		got, _, err := f.s.EvaluateShelfFeed(ctx, sh.Slug, 1, page.offset, nil)
+		if err != nil || len(got) != 1 || got[0].Total != 2 || len(got[0].Items) != 1 || got[0].Items[0].ID != page.want {
+			t.Fatalf("offset=%d got=%v err=%v", page.offset, got, err)
 		}
 	}
 }
@@ -99,7 +145,7 @@ func TestAlbumShelfMigrationPreservesOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	previous := `{"vocab_terms":{"creation_form":["song","single","ep","original_album","doujin_album","soundtrack","compilation_album","music_video","music"]}}`
-	seed, _ := json.Marshal(shelfSeeds()[0].Query)
+	seed, _ := json.Marshal(presetBySlug(t, "music").Query)
 	custom := `{"tags":["live"],"vocab_terms":{"creation_form":["song"]}}`
 	for _, tc := range []struct{ before, want string }{{previous, string(seed)}, {custom, custom}} {
 		if _, err := f.s.DB.Exec("UPDATE catalog.shelves SET query=$1 WHERE slug='music'", tc.before); err != nil {
@@ -251,7 +297,7 @@ func TestTrimShelfFeedEntityAndCacheKey(t *testing.T) {
 	if trimmed.Attributes["creation_form"] != "tv_anime" || trimmed.Attributes["content_rating"] != "r18" || trimmed.Attributes["language"] != "ja" {
 		t.Fatalf("expected card and queried attrs preserved, got %+v", trimmed.Attributes)
 	}
-	if shelfEvalCacheKey(sh, 14, false) == shelfEvalCacheKey(sh, 14, true) {
+	if shelfEvalCacheKey(sh, 14, 0, false) == shelfEvalCacheKey(sh, 14, 0, true) {
 		t.Fatal("cache key must separate hideAdult states")
 	}
 	var args []any

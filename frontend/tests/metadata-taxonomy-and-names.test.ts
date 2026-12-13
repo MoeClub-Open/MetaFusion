@@ -4,7 +4,6 @@ import { groupTitlesByLocale, pickRecordEntry, pickRecordTitle } from "../src/li
 import { entityOperation, normalizeEditorEntity } from "../src/lib/catalogCommits";
 import { emptyEntity } from "../src/components/catalog/api";
 import { matchesEntityQuery } from "../src/lib/entitySearch";
-import { shelfExploreParam } from "../src/lib/homeSections";
 import { entityBadges, getEntityTagLabels, type DynamicDefinitions } from "../src/lib/definitions";
 import { inferCoverRatio } from "../src/lib/cover";
 
@@ -91,23 +90,6 @@ test("normalizeEditorEntity strips medium_formats projection and keeps nonoffici
   const op = entityOperation(normalized);
   assert.equal("medium_formats" in (op.document as Record<string, unknown>), false);
   assert.ok(matchesEntityQuery(normalized, "初限盘"));
-});
-
-test("shelfExploreParam encodes vocab_terms and fields into field/value or field/values", () => {
-  assert.equal(
-    shelfExploreParam({
-      slug: "anime",
-      query: { vocab_terms: { creation_form: ["tv_anime", "theater_anime", "ova"] } },
-    }),
-    "kind=work&field=creation_form&values=tv_anime&values=theater_anime&values=ova",
-  );
-  assert.equal(
-    shelfExploreParam({
-      slug: "film-only",
-      query: { fields: { creation_form: ["film"] }, tags: ["sci-fi"] },
-    }),
-    "kind=work&tags=sci-fi&field=creation_form&value=film",
-  );
 });
 
 test("getEntityTagLabels prepends controlled primary classification and deduplicates free tags", () => {

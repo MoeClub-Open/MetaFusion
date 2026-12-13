@@ -81,4 +81,14 @@ func TestSeedContentEmptyAndIdempotentOnPostgres(t *testing.T) {
 	if v4.Document.Relations["performed_by"].Enabled {
 		t.Fatal("后台停用的关系码不得被种子重新打开")
 	}
+	// 即使管理员清空了首页，也不能在下一次发布时复活已删预设。
+	if _, err := db.ExecContext(ctx, "DELETE FROM catalog.shelves"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SeedContent(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if items, err := s.ListShelves(ctx, false); err != nil || len(items) != 0 {
+		t.Fatalf("deleted presets reappeared: %d, err=%v", len(items), err)
+	}
 }

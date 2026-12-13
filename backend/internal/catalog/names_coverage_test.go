@@ -75,7 +75,11 @@ func TestSeededNamesCoverAllLocales(t *testing.T) {
 	for code, n := range KindNames() {
 		names["kind:"+code] = n
 	}
-	for _, s := range shelfSeeds() {
+	shelves, err := shelfSeeds()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range shelves {
 		names["shelf:"+s.Slug] = s.Names
 	}
 	for _, e := range externalDatabaseSeeds() {

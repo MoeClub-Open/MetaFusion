@@ -31,7 +31,7 @@ IMAGE_TAG=sha-<short-sha> deploy/deploy.sh pull
 
 源码构建使用 `prod`。`dev` 启动开发覆盖编排并先应用账号迁移，目录库仍须事先准备。`fast` 无目标参数表示全量更新，全量或 `backend` 更新依次执行目录 `up`、`seed`、`check-refs`；其它目标不修改目录库，账号更新先应用账号迁移。`dev` 不执行目录迁移、种子或引用检查；首次安装使用 `prod/pull` 完整流程。旧单体的一次性 `cutover/retire` 入口已移除；未完成拆分的实例先使用对应历史发布工具完成搬运与权限验收。
 
-目录与账号 HTTP 启动只做只读兼容检查。账号先构建匹配发布的 `auth` 镜像，再执行 `docker compose -f deploy/docker-compose.yml run --rm --no-deps auth-migrate`；CLI 是 `/app/auth-server -migrate`，无需签发私钥。用户名大小写冲突会阻断迁移并列出冲突标识；先人工确认并修复，不自动重命名或删号。迁移失败时 `deploy.sh` 保持账号入口停止。手工运维时 `mf-migrate up`、`seed`、`check-refs` 是不同任务；不能通过重启或健康响应推断它们已完成。种子对存量定义、货架和外部库只补缺失项，保留人工配置和停用状态。
+目录与账号 HTTP 启动只做只读兼容检查。账号先构建匹配发布的 `auth` 镜像，再执行 `docker compose -f deploy/docker-compose.yml run --rm --no-deps auth-migrate`；CLI 是 `/app/auth-server -migrate`，无需签发私钥。用户名大小写冲突会阻断迁移并列出冲突标识；先人工确认并修复，不自动重命名或删号。迁移失败时 `deploy.sh` 保持账号入口停止。手工运维时 `mf-migrate up`、`seed`、`check-refs` 是不同任务；不能通过重启或健康响应推断它们已完成。种子对存量定义和外部库只补缺失项。首页预设只在首次初始化定义时写入，后续通过管理台配置，重复播种不会恢复已删除的分区。
 
 038 将旧目录请求日志汇总后删除明细，并建立四服务 API 日统计。升级先构建全部目标镜像，再停目录、MCP 和账号入口，执行匹配的 backend-migrate up、auth-migrate；重跑 `roles-least-privilege.sql` 和 `verify-role-isolation.sql`，确认统计表更新权限及清理函数只允许 mf_auth 执行后再启动。互动/存储随后按自身嵌入迁移记账；不要把旧后端接回 038 之后的库。网关及四服务关闭逐请求访问输出，保留错误输出、操作审计与日统计。后台清理不可恢复，按[审计契约](./audit-log.md#api-统计与日志清理)执行；业务历史和 OAuth 事务记录不参与清理。
 

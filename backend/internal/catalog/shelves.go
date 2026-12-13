@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -379,10 +380,10 @@ func (s *Store) ListShelfItems(ctx context.Context, sh Shelf, limit int, u *User
 	if err != nil {
 		return nil, err
 	}
-	return s.listShelfItemsWithAdultFlag(ctx, sh, limit, hideAdult)
+	return s.listShelfItemsWithAdultFlag(ctx, sh, limit, 0, hideAdult)
 }
 
-func (s *Store) listShelfItemsWithAdultFlag(ctx context.Context, sh Shelf, limit int, hideAdult bool) ([]Entity, error) {
+func (s *Store) listShelfItemsWithAdultFlag(ctx context.Context, sh Shelf, limit, offset int, hideAdult bool) ([]Entity, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 12
 	}
@@ -391,9 +392,9 @@ func (s *Store) listShelfItemsWithAdultFlag(ctx context.Context, sh Shelf, limit
 	where = append(where, shelfFilter(sh, &args, "e")...)
 
 	order := shelfOrderClause(sh.Sort)
-	args = append(args, limit)
+	args = append(args, limit, offset)
 	q := "SELECT e.id::text FROM catalog.entities e WHERE " + strings.Join(where, " AND ") +
-		" ORDER BY " + order + fmt.Sprintf(" LIMIT $%d", len(args))
+		" ORDER BY " + order + fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)-1, len(args))
 	rows, err := s.DB.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -476,13 +477,14 @@ type shelfFeedCache struct {
 	inflight map[string]*cacheInflightCall[shelfFeedEntry]
 }
 
-func shelfEvalCacheKey(sh Shelf, perShelf int, hideAdult bool) string {
+func shelfEvalCacheKey(sh Shelf, perShelf, offset int, hideAdult bool) string {
 	raw, _ := json.Marshal(struct {
 		Query     ShelfQuery
 		Sort      string
 		PerShelf  int
+		Offset    int
 		HideAdult bool
-	}{sh.Query, sh.Sort, perShelf, hideAdult})
+	}{sh.Query, sh.Sort, perShelf, offset, hideAdult})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:16])
 }
@@ -534,8 +536,8 @@ func trimShelfFeedEntity(e Entity, sh Shelf) Entity {
 	return out
 }
 
-func (s *Store) getOrEvalShelf(ctx context.Context, token string, sh Shelf, perShelf int, hideAdult bool) (shelfFeedEntry, error) {
-	key := shelfEvalCacheKey(sh, perShelf, hideAdult)
+func (s *Store) getOrEvalShelf(ctx context.Context, token string, sh Shelf, perShelf, offset int, hideAdult bool) (shelfFeedEntry, error) {
+	key := shelfEvalCacheKey(sh, perShelf, offset, hideAdult)
 	c := &s.shelfEvalCache
 
 	c.mu.Lock()
@@ -569,7 +571,7 @@ func (s *Store) getOrEvalShelf(ctx context.Context, token string, sh Shelf, perS
 			wg.Add(2)
 			go func() {
 				defer wg.Done()
-				items, ierr = s.listShelfItemsWithAdultFlag(loadCtx, sh, perShelf, hideAdult)
+				items, ierr = s.listShelfItemsWithAdultFlag(loadCtx, sh, perShelf, offset, hideAdult)
 			}()
 			go func() {
 				defer wg.Done()
@@ -640,7 +642,7 @@ type ShelfFeedSection struct {
 }
 
 // EvaluateShelfFeed 并发并按目录版本缓存求值全部可见分区，减少首页首屏耗时。
-func (s *Store) EvaluateShelfFeed(ctx context.Context, perShelf int, u *User) ([]ShelfFeedSection, map[string]DisplayCover, error) {
+func (s *Store) EvaluateShelfFeed(ctx context.Context, slug string, perShelf, offset int, u *User) ([]ShelfFeedSection, map[string]DisplayCover, error) {
 	if perShelf <= 0 || perShelf > 100 {
 		perShelf = 12
 	}
@@ -683,6 +685,20 @@ func (s *Store) EvaluateShelfFeed(ctx context.Context, perShelf int, u *User) ([
 		return nil, nil, tkErr
 	}
 	shelves = applyHomePreferences(shelves, prefs)
+	// 单区翻页沿用同一套排序、过滤与权限。只在当前用户可见的最终列表中寻址。
+	if slug != "" {
+		for _, sh := range shelves {
+			if sh.Slug != slug {
+				continue
+			}
+			entry, err := s.getOrEvalShelf(ctx, token, sh, perShelf, offset, hideAdult)
+			if err != nil {
+				return nil, nil, err
+			}
+			return []ShelfFeedSection{{Shelf: sh, Items: entry.items, Total: entry.total}}, entry.covers, nil
+		}
+		return nil, nil, sql.ErrNoRows
+	}
 	if len(shelves) == 0 {
 		return []ShelfFeedSection{}, map[string]DisplayCover{}, nil
 	}
@@ -698,7 +714,7 @@ func (s *Store) EvaluateShelfFeed(ctx context.Context, perShelf int, u *User) ([
 			defer evalWG.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			entry, err := s.getOrEvalShelf(ctx, token, shelf, perShelf, hideAdult)
+			entry, err := s.getOrEvalShelf(ctx, token, shelf, perShelf, 0, hideAdult)
 			if err != nil {
 				errs[i] = err
 				return
@@ -725,23 +741,37 @@ func (s *Store) EvaluateShelfFeed(ctx context.Context, perShelf int, u *User) ([
 	return sections, covers, nil
 }
 
-// shelfSeeds 是首页货架的默认规则（四语名称）。
-// 单独成函数：名称四语覆盖由 names_coverage_test 直接断言，不只依赖启动写库。
-func shelfSeeds() []Shelf {
-	return []Shelf{
-		{Slug: "music", Names: map[string]string{"zh-CN": "音乐", "zh-TW": "音樂", "ja": "音楽", "ja-JP": "音楽", "en-US": "Music"}, Query: ShelfQuery{VocabTerms: map[string][]string{"creation_form": {"original_album", "doujin_album", "compilation_album", "soundtrack", "ep"}}}, Sort: "updated", Icon: "Disc", Enabled: true, SortOrder: 10},
-		{Slug: "anime", Names: map[string]string{"zh-CN": "动画", "zh-TW": "動畫", "ja": "アニメ", "ja-JP": "アニメ", "en-US": "Anime"}, Query: ShelfQuery{VocabTerms: map[string][]string{"creation_form": {"tv_anime", "theater_anime", "ova", "ona"}}}, Sort: "updated", Icon: "Tv", Enabled: true, SortOrder: 20},
-		{Slug: "films", Names: map[string]string{"zh-CN": "电影", "zh-TW": "電影", "ja": "映画", "ja-JP": "映画", "en-US": "Films"}, Query: ShelfQuery{VocabTerms: map[string][]string{"creation_form": {"film", "tv_drama", "screen"}}}, Sort: "updated", Icon: "Film", Enabled: true, SortOrder: 30},
-		{Slug: "novels", Names: map[string]string{"zh-CN": "小说", "zh-TW": "小說", "ja": "小説", "ja-JP": "小説", "en-US": "Novels"}, Query: ShelfQuery{VocabTerms: map[string][]string{"creation_form": {"light_novel", "novel_general", "manga_serialized", "manga_volume", "artbook", "literature"}}}, Sort: "updated", Icon: "BookOpen", Enabled: true, SortOrder: 40},
-		{Slug: "games", Names: map[string]string{"zh-CN": "游戏", "zh-TW": "遊戲", "ja": "ゲーム", "ja-JP": "ゲーム", "en-US": "Games"}, Query: ShelfQuery{VocabTerms: map[string][]string{"creation_form": {"game", "commercial_game", "indie_game", "visual_novel", "eroge"}}}, Sort: "updated", Icon: "Gamepad2", Enabled: true, SortOrder: 50},
-		{Slug: "creations", Names: map[string]string{"zh-CN": "个人创作", "zh-TW": "個人創作", "ja": "個人制作", "ja-JP": "個人制作", "en-US": "Creations"}, Query: ShelfQuery{VocabTerms: map[string][]string{"creation_form": {"photography", "photobook", "personal", "audio_drama", "radio_drama"}}}, Sort: "updated", Icon: "Camera", Enabled: true, SortOrder: 60},
+// 首次初始化的示例规则，运行期只从数据库读取。新增、改名、删除均由管理员维护。
+//
+//go:embed shelf_presets.json
+var shelfPresets []byte
+
+func shelfSeeds() ([]Shelf, error) {
+	var shelves []Shelf
+	dec := json.NewDecoder(bytes.NewReader(shelfPresets))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&shelves); err != nil {
+		return nil, err
 	}
+	seen := map[string]bool{}
+	for _, sh := range shelves {
+		if seen[sh.Slug] {
+			return nil, fmt.Errorf("duplicate_shelf: %s", sh.Slug)
+		}
+		if err := validateShelf(sh); err != nil {
+			return nil, fmt.Errorf("shelf %s: %w", sh.Slug, err)
+		}
+		seen[sh.Slug] = true
+	}
+	return shelves, nil
 }
 
-// seedShelves 写入首页货架默认规则；已存在的 slug 不覆盖（保留后台自定义），
-// 新增的 slug 自动补齐。前后端共用同一规则，不再各自硬编码。
 func seedShelves(ctx context.Context, tx *sql.Tx) error {
-	for _, d := range shelfSeeds() {
+	shelves, err := shelfSeeds()
+	if err != nil {
+		return err
+	}
+	for _, d := range shelves {
 		names, _ := json.Marshal(d.Names)
 		query, _ := json.Marshal(d.Query)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO catalog.shelves(slug,names,query,sort,icon,is_enabled,sort_order) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (slug) DO NOTHING`,

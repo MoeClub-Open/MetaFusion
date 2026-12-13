@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildRows, normalizePreferences, shelfExploreParam, shelfPreview, toPreferences } from "../src/lib/homeSections";
+import {
+  buildRows, normalizePreferences, readShelfPage, shelfPageEndpoint, shelfPageHref,
+  shelfPageNumber, shelfPreview, toPreferences, type ShelfFeed,
+} from "../src/lib/homeSections";
 import { balancedShelfColumns } from "../src/lib/shelfLayout";
 
 test("mixed album and title cards fill adjacent columns without losing feed order", () => {
@@ -32,15 +35,38 @@ test("masonry preview keeps shared artwork and preserves feed order", () => {
   assert.equal(items.length, 8);
 });
 
-test("shelf kinds round-trip through preferences and the explore link", () => {
-  const section = { slug: "recordings", names: { "zh-CN": "录音" }, query: { kinds: ["expression", "track"], tags: ["live"] } };
+test("shelf links resolve the complete stored selection instead of exporting a partial query", () => {
+  const section = { slug: "recordings", names: { "zh-CN": "录音" }, query: {
+    kinds: ["expression", "track"], tags: ["live"], fields: { length: ["100"] },
+    vocab_terms: { role: ["extra"], content_rating: ["general"] }, relations: ["performed_by"],
+  } };
   const prefs = normalizePreferences({ order: [], hidden: [], sections: [section] });
   const [saved] = toPreferences(buildRows(prefs, [], [])).sections;
   assert.deepEqual(saved.query, section.query);
-  const params = new URLSearchParams(shelfExploreParam(saved));
-  assert.equal(params.get("kind"), null);
-  assert.equal(params.get("kinds"), "expression,track");
-  assert.equal(params.get("tags"), "live");
-  assert.equal(shelfExploreParam({ slug: "old" }), "kind=work");
-  assert.equal(shelfExploreParam({ slug: "tracks", query: { kinds: ["track"] } }), "kind=track");
+  assert.equal(shelfPageHref(saved.slug), "/home/recordings");
+  assert.equal(shelfPageHref(saved.slug, 2), "/home/recordings?page=2");
+  assert.equal(shelfPageEndpoint(saved.slug, 35), "/catalog/shelves/feed?slug=recordings&offset=35&per_shelf=35");
+  assert.equal(shelfPageHref("a/b?c&d"), "/home/a%2Fb%3Fc%26d");
+});
+
+test("only positive, unambiguous page numbers within the signed offset range are used", () => {
+  const last = Math.floor(2147483647 / 35) + 1;
+  assert.equal(shelfPageNumber(String(last)), last);
+  for (const value of [undefined, "", "0", "1.5", "-3", "1e3", "abc", ["2", "3"], String(last + 1)]) {
+    assert.equal(shelfPageNumber(value), 1);
+  }
+});
+
+test("a shelf page requires a matching slug and offset and preserves server order and borrowed covers", () => {
+  const item = { id: "a", title: "A", kind: "track" };
+  const row = { shelf: { slug: "live" }, items: [item], total: 36 };
+  const feed: ShelfFeed = { items: [row], offset: 35, covers: { a: { url: "/art", origin: "release" } } };
+  const page = readShelfPage(feed, "live", 35);
+  assert.equal(page.total, 36);
+  assert.equal(page.items[0].display_cover?.url, "/art");
+  assert.equal("display_cover" in item, false);
+  assert.throws(() => readShelfPage({ items: [row] }, "live", 0));
+  assert.throws(() => readShelfPage({ ...feed, items: [row, row] }, "live", 35));
+  assert.throws(() => readShelfPage(feed, "other", 35));
+  assert.throws(() => readShelfPage(feed, "live", 0));
 });

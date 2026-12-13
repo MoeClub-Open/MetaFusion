@@ -432,7 +432,11 @@ func OpenAPI() map[string]any {
 		qp("q", "Substring filter on tag name", false),
 		qp("limit", "Max tags, default 200, max 500", false),
 	}
-	paths["/catalog/shelves/feed"].(map[string]any)["get"].(map[string]any)["parameters"] = []any{
+	feed := paths["/catalog/shelves/feed"].(map[string]any)["get"].(map[string]any)
+	feed["responses"].(map[string]any)["404"] = map[string]any{"description": "Shelf not found or not visible to this caller"}
+	feed["parameters"] = []any{
+		qp("slug", "Return one visible shelf by slug after personal overrides and hiding. The response also includes the top-level offset, including zero.", false),
+		qp("offset", "Only with slug, 0-based offset up to 2147483647. Total counts the entire matched shelf.", false),
 		qp("per_shelf", "Items per shelf, default 12, max 100", false),
 	}
 	paths["/catalog/entities/{id}/links"].(map[string]any)["get"].(map[string]any)["parameters"] = []any{

@@ -1,0 +1,171 @@
+[
+  {
+    "slug": "music",
+    "names": {
+      "zh-CN": "音乐",
+      "zh-TW": "音樂",
+      "ja": "音楽",
+      "ja-JP": "音楽",
+      "en-US": "Music"
+    },
+    "query": {
+      "vocab_terms": {
+        "creation_form": ["original_album", "doujin_album", "compilation_album", "soundtrack", "ep"]
+      }
+    },
+    "sort": "updated",
+    "icon": "Disc",
+    "enabled": true,
+    "sort_order": 10
+  },
+  {
+    "slug": "anime",
+    "names": {
+      "zh-CN": "动画",
+      "zh-TW": "動畫",
+      "ja": "アニメ",
+      "ja-JP": "アニメ",
+      "en-US": "Anime"
+    },
+    "query": {
+      "vocab_terms": {
+        "creation_form": ["tv_anime", "theater_anime", "ova", "ona"]
+      }
+    },
+    "sort": "updated",
+    "icon": "Tv",
+    "enabled": true,
+    "sort_order": 20
+  },
+  {
+    "slug": "films",
+    "names": {
+      "zh-CN": "影视",
+      "zh-TW": "影視",
+      "en-US": "Film & TV",
+      "ja": "映画・ドラマ",
+      "ja-JP": "映画・ドラマ"
+    },
+    "query": {
+      "vocab_terms": {
+        "creation_form": ["film", "tv_drama", "screen"]
+      }
+    },
+    "sort": "updated",
+    "icon": "Film",
+    "enabled": true,
+    "sort_order": 30
+  },
+  {
+    "slug": "novels",
+    "names": {
+      "zh-CN": "小说",
+      "zh-TW": "小說",
+      "ja": "小説",
+      "ja-JP": "小説",
+      "en-US": "Novels"
+    },
+    "query": {
+      "vocab_terms": {
+        "creation_form": ["light_novel", "novel_general", "literature"]
+      }
+    },
+    "sort": "updated",
+    "icon": "BookOpen",
+    "enabled": true,
+    "sort_order": 40
+  },
+  {
+    "slug": "manga",
+    "names": {
+      "zh-CN": "漫画与画集",
+      "zh-TW": "漫畫與畫集",
+      "en-US": "Comics & art books",
+      "ja": "漫画・画集",
+      "ja-JP": "漫画・画集"
+    },
+    "query": {
+      "vocab_terms": {
+        "creation_form": ["manga_serialized", "manga_volume", "artbook"]
+      }
+    },
+    "sort": "updated",
+    "icon": "Layers",
+    "enabled": true,
+    "sort_order": 45
+  },
+  {
+    "slug": "games",
+    "names": {
+      "zh-CN": "游戏",
+      "zh-TW": "遊戲",
+      "ja": "ゲーム",
+      "ja-JP": "ゲーム",
+      "en-US": "Games"
+    },
+    "query": {
+      "vocab_terms": {
+        "creation_form": ["game", "commercial_game", "indie_game", "visual_novel", "eroge"]
+      }
+    },
+    "sort": "updated",
+    "icon": "Gamepad2",
+    "enabled": true,
+    "sort_order": 50
+  },
+  {
+    "slug": "audio",
+    "names": {
+      "zh-CN": "音声与广播剧",
+      "zh-TW": "音聲與廣播劇",
+      "en-US": "Audio dramas",
+      "ja": "音声作品・ラジオドラマ",
+      "ja-JP": "音声作品・ラジオドラマ"
+    },
+    "query": {
+      "vocab_terms": {
+        "creation_form": ["audio_drama", "radio_drama"]
+      }
+    },
+    "sort": "updated",
+    "icon": "Music",
+    "enabled": true,
+    "sort_order": 55
+  },
+  {
+    "slug": "creations",
+    "names": {
+      "zh-CN": "个人创作",
+      "zh-TW": "個人創作",
+      "ja": "個人制作",
+      "ja-JP": "個人制作",
+      "en-US": "Creations"
+    },
+    "query": {
+      "vocab_terms": {
+        "creation_form": ["photography", "photobook", "personal"]
+      }
+    },
+    "sort": "updated",
+    "icon": "Camera",
+    "enabled": true,
+    "sort_order": 60
+  },
+  {
+    "slug": "new-releases",
+    "names": {
+      "zh-CN": "新收录发行版",
+      "zh-TW": "新收錄發行版",
+      "en-US": "Recently added releases",
+      "ja": "新着リリース",
+      "ja-JP": "新着リリース"
+    },
+    "query": {
+      "kinds": ["release"]
+    },
+    "sort": "created",
+    "icon": "Disc",
+    "enabled": true,
+    "sort_order": 70
+  }
+]

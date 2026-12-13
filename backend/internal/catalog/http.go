@@ -780,10 +780,32 @@ func (h HTTP) registerGroup(api *gin.RouterGroup) {
 	// hidden 过滤；每条 shelf 带 source（system/custom）供前端决定能否删除。
 	// 匿名与未设置偏好者按 sort_order 默认序，且只有 system。
 	cat.GET("/shelves/feed", func(c *gin.Context) {
-		perShelf, _ := strconv.Atoi(c.Query("per_shelf"))
+		if err := validateTextQuery(c, "slug", "per_shelf", "offset"); err != nil {
+			respond(c, nil, err)
+			return
+		}
+		slug, single := c.GetQuery("slug")
+		if (single && !shelfSlugPattern.MatchString(slug)) || len(c.QueryArray("slug")) > 1 || len(c.QueryArray("offset")) > 1 || len(c.QueryArray("per_shelf")) > 1 {
+			respond(c, nil, errParam(codeInvalidQueryParam))
+			return
+		}
+		perShelf, err := strconv.Atoi(c.DefaultQuery("per_shelf", "12"))
+		if err != nil || perShelf < 1 || perShelf > maxListLimit {
+			respond(c, nil, errParam(codeInvalidLimit))
+			return
+		}
+		offset, err := strconv.ParseInt(c.DefaultQuery("offset", "0"), 10, 32)
+		if err != nil || offset < 0 || (!single && len(c.QueryArray("offset")) != 0) {
+			respond(c, nil, errParam(codeInvalidOffset))
+			return
+		}
 		u := user(c)
-		sections, covers, err := s.EvaluateShelfFeed(c.Request.Context(), perShelf, u)
-		respondCached(c, gin.H{"items": sections, "covers": covers}, err, u == nil)
+		sections, covers, err := s.EvaluateShelfFeed(c.Request.Context(), slug, perShelf, int(offset), u)
+		result := gin.H{"items": sections, "covers": covers}
+		if single {
+			result["offset"] = offset
+		}
+		respondCached(c, result, err, u == nil)
 	})
 	// 个人首页偏好读：需登录，未登录返回 401（与 required("") 语义一致，
 	// 不再用匿名 404 误导前端走“未找到”分支）。sections 为"覆盖 + 自建"列表，

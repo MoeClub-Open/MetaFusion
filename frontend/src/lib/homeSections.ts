@@ -7,6 +7,7 @@
 //   * 系统预设就是首页的默认布局本身（"恢复默认"＝清空偏好回落到它）；
 //     用户改的始终是自己的副本，不动系统货架，也不影响别人。
 import type { ElementType } from "react";
+import { withDisplayCovers, type CoverBearing, type ResolvedCover } from "./cover";
 import {
   BookOpen,
   Camera,
@@ -51,6 +52,17 @@ export type ShelfLike = {
   icon?: string | null;
   source?: SectionSource | null;
 };
+
+export type ShelfItem = CoverBearing & {
+  id: string;
+  kind: string;
+  title: string;
+  translations?: Record<string, { title?: string; nonofficial?: boolean }>;
+  attributes?: Record<string, unknown>;
+};
+
+export type FeedSection = { shelf: ShelfLike; items: ShelfItem[]; total: number };
+export type ShelfFeed = { items: FeedSection[]; covers?: Record<string, ResolvedCover>; offset?: number };
 
 /** 用户偏好里的分区条目。names 只带用户填过的语种，缺失语种由展示端回退。 */
 export type CustomSection = {
@@ -123,7 +135,7 @@ export function normalizePreferences(raw?: HomePreferences | null): HomePreferen
   };
 }
 
-// 分区图标集：货架的 icon 字段按名映射到这里；未声明时按 slug 兜底，最后回落通用图标。
+// 分区图标只读后台配置。slug 只是标识，不能据此推断分区业务含义或图标。
 export const ICONS: Record<string, ElementType> = {
   Disc,
   Tv,
@@ -139,8 +151,7 @@ export const ICONS: Record<string, ElementType> = {
 export const ICON_NAMES: string[] = Object.keys(ICONS);
 
 export function iconFor(shelf: { slug?: string | null; icon?: string | null }): ElementType {
-  if (shelf.icon && ICONS[shelf.icon]) return ICONS[shelf.icon];
-  return (shelf.slug && ICONS[shelf.slug]) || Sparkles;
+  return shelf.icon && Object.hasOwn(ICONS, shelf.icon) ? ICONS[shelf.icon] : Sparkles;
 }
 
 export function shelfTitle(shelf: ShelfLike, locale: string): string {
@@ -152,31 +163,32 @@ export function shelfPreview<T>(items: readonly T[], columns: number): T[] {
   return items.slice(0, Math.max(0, columns * 2));
 }
 
-/** 分区“查看全部”进入探索页的参数编码：透传开放标签与首个非空词表/字段条件。 */
-export function shelfExploreParam(shelf: ShelfLike): string {
-  const kinds = shelf.query?.kinds ?? [];
-  const params = new URLSearchParams();
-  if (kinds.length > 1) params.set("kinds", kinds.join(","));
-  else params.set("kind", kinds[0] || "work");
-  for (const tag of shelf.query?.tags || []) {
-    const trimmed = tag.trim();
-    if (trimmed) params.append("tags", trimmed);
+/** 分区链接只携带标识和页码。规则、排序及当前用户可见性全部由 feed 求值。 */
+export const SHELF_PAGE_SIZE = 35;
+
+export function shelfPageHref(slug: string, page = 1): string {
+  return `/home/${encodeURIComponent(slug)}${page > 1 ? "?page=" + page : ""}`;
+}
+
+export function shelfPageNumber(raw: string | string[] | undefined): number {
+  if (typeof raw !== "string" || !/^[1-9]\d*$/.test(raw)) return 1;
+  const page = Number(raw);
+  return (page - 1) * SHELF_PAGE_SIZE <= 2147483647 ? page : 1;
+}
+
+export function shelfPageEndpoint(slug: string, offset: number): string {
+  const params = new URLSearchParams({ slug, offset: String(offset), per_shelf: String(SHELF_PAGE_SIZE) });
+  return `/catalog/shelves/feed?${params}`;
+}
+
+/** 旧服务会忽略 slug 和 offset，甚至在仅有一个分区时也不能把首页预览误作分页。 */
+export function readShelfPage(feed: ShelfFeed, slug: string, offset: number): FeedSection {
+  const section = feed.items?.[0];
+  if (feed.offset !== offset || feed.items?.length !== 1 || section?.shelf?.slug !== slug ||
+      !Number.isSafeInteger(section.total) || section.total < 0 || !Array.isArray(section.items)) {
+    throw new Error("invalid_response: shelf_page");
   }
-  for (const map of [shelf.query?.vocab_terms, shelf.query?.fields]) {
-    if (!map) continue;
-    let matched = false;
-    for (const key of Object.keys(map).sort()) {
-      const vals = (map[key] || []).map((v) => v.trim()).filter(Boolean);
-      if (!key || vals.length === 0) continue;
-      params.set("field", key);
-      if (vals.length === 1) params.set("value", vals[0]);
-      else vals.forEach((v) => params.append("values", v));
-      matched = true;
-      break;
-    }
-    if (matched) break;
-  }
-  return params.toString();
+  return { ...section, items: withDisplayCovers(section.items, feed.covers) };
 }
 
 /** 规则摘要：开放标签保留原文，字段/词表项/关系使用本地化名。 */

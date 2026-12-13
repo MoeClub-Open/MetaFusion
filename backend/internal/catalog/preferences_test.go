@@ -376,23 +376,34 @@ func TestPostgresShelfFeedMergesHomeSections(t *testing.T) {
 	}
 
 	anonymous := feed("")
-	if len(anonymous) != 6 {
-		t.Fatalf("匿名 feed 应是六个系统货架，实际 %d", len(anonymous))
+	presets, err := shelfSeeds()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(slugsOf(feedShelves(anonymous)), slugsOf(presets)) {
+		t.Fatalf("匿名 feed 与初始预设顺序不同：%v", slugsOf(feedShelves(anonymous)))
 	}
 	for _, entry := range anonymous {
 		if entry.Shelf.Source != ShelfSourceSystem {
 			t.Fatalf("匿名视角的来源只能是 system，实际 %q（%s）", entry.Shelf.Source, entry.Shelf.Slug)
 		}
 	}
-	if got := anonymous[2].Shelf.Names["zh-CN"]; got != "电影" {
-		t.Fatalf("匿名视角的电影分区名应是系统默认，实际 %q", got)
+	films := presetBySlug(t, "films")
+	var filmEntry feedEntry
+	for _, entry := range anonymous {
+		if entry.Shelf.Slug == films.Slug {
+			filmEntry = entry
+		}
+	}
+	if !reflect.DeepEqual(filmEntry.Shelf.Names, films.Names) {
+		t.Fatalf("匿名视角的影视分区名应是系统默认，实际 %v", filmEntry.Shelf.Names)
 	}
 	// total 是不受 per_shelf 限制的真实筛选数：电影分区只命中 1 部。
-	if anonymous[2].Total != 1 {
-		t.Fatalf("电影分区 total=%d，应 1", anonymous[2].Total)
+	if filmEntry.Total != 1 {
+		t.Fatalf("电影分区 total=%d，应 1", filmEntry.Total)
 	}
-	if len(anonymous[2].Items) != 1 {
-		t.Fatalf("电影分区 items=%d，应 1", len(anonymous[2].Items))
+	if len(filmEntry.Items) != 1 {
+		t.Fatalf("电影分区 items=%d，应 1", len(filmEntry.Items))
 	}
 
 	payload, err := json.Marshal(HomePreferences{
@@ -423,7 +434,13 @@ func TestPostgresShelfFeedMergesHomeSections(t *testing.T) {
 	}
 
 	mine := feed(token)
-	if want := []string{"my-indie", "films", "music", "anime", "novels", "creations"}; !reflect.DeepEqual(slugsOf(feedShelves(mine)), want) {
+	want := []string{"my-indie", "films"}
+	for _, sh := range presets {
+		if sh.Slug != "films" && sh.Slug != "games" {
+			want = append(want, sh.Slug)
+		}
+	}
+	if !reflect.DeepEqual(slugsOf(feedShelves(mine)), want) {
 		t.Fatalf("个人视角顺序：got %v want %v", slugsOf(feedShelves(mine)), want)
 	}
 	bySlug := map[string]feedEntry{}
@@ -436,7 +453,7 @@ func TestPostgresShelfFeedMergesHomeSections(t *testing.T) {
 	if bySlug["films"].Shelf.Source != ShelfSourceSystem {
 		t.Fatalf("覆盖系统货架后来源仍是 system，实际 %q", bySlug["films"].Shelf.Source)
 	}
-	if bySlug["films"].Shelf.Names["zh-CN"] != "我的电影" || bySlug["films"].Shelf.Names["en-US"] != "Films" {
+	if bySlug["films"].Shelf.Names["zh-CN"] != "我的电影" || bySlug["films"].Shelf.Names["en-US"] != films.Names["en-US"] {
 		t.Fatalf("覆盖应逐语种生效并保留其它语种：%v", bySlug["films"].Shelf.Names)
 	}
 	if n := len(bySlug["films"].Items); n != 1 {
@@ -451,8 +468,43 @@ func TestPostgresShelfFeedMergesHomeSections(t *testing.T) {
 	}
 	// 覆盖只影响本人：保存后匿名视角仍是系统默认名与默认序。
 	after := feed("")
-	if len(after) != 6 || after[2].Shelf.Names["zh-CN"] != "电影" {
-		t.Fatalf("覆盖不应影响匿名视角：%d 个分区，电影名 %q", len(after), after[2].Shelf.Names["zh-CN"])
+	if !reflect.DeepEqual(after, anonymous) {
+		t.Fatalf("覆盖不应影响匿名视角：%v", slugsOf(feedShelves(after)))
+	}
+	// 仅登录用户能读自己的分区，隐藏分区与未知分区均为 404。
+	for _, tc := range []struct {
+		query, auth string
+		status      int
+	}{
+		{"slug=my-indie", "", 404}, {"slug=games", token, 404}, {"slug=missing", token, 404},
+		{"slug=my-indie", token, 200}, {"slug=films&offset=1", token, 200},
+		{"offset=1", "", 400}, {"slug=films&offset=-1", "", 400}, {"slug=films&offset=2147483648", "", 400},
+		{"slug=films&slug=anime", "", 400}, {"slug=", "", 400}, {"per_shelf=101", "", 400},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/catalog/shelves/feed?"+tc.query, nil)
+		if tc.auth != "" {
+			req.Header.Set("Authorization", "Bearer "+tc.auth)
+		}
+		w := httptest.NewRecorder()
+		engine.ServeHTTP(w, req)
+		if w.Code != tc.status {
+			t.Fatalf("%s: %d %s", tc.query, w.Code, w.Body.String())
+		}
+		if tc.status != 200 {
+			continue
+		}
+		var page struct {
+			Items  []feedEntry
+			Offset *int
+		}
+		offset, slug := 0, "my-indie"
+		if strings.HasPrefix(tc.query, "slug=films") {
+			offset, slug = 1, "films"
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || page.Offset == nil || *page.Offset != offset || len(page.Items) != 1 ||
+			page.Items[0].Total != 1 || len(page.Items[0].Items) != 1-offset || !reflect.DeepEqual(page.Items[0].Shelf, bySlug[slug].Shelf) {
+			t.Fatalf("单区分页或用户覆盖丢失：%s %s", tc.query, w.Body.String())
+		}
 	}
 	// 缺少 sections 的旧接口载荷不再接受。
 	old := httptest.NewRequest(http.MethodPut, "/api/catalog/me/home-preferences", strings.NewReader(`{"order":[],"hidden":[]}`))

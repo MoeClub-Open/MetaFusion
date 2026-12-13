@@ -4,17 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Navbar } from "@/components/Navbar";
 import { useI18n } from "@/i18n/I18nProvider";
-import { useDefinitions, getEntityTagLabels, getKindName, type KindMap } from "@/lib/definitions";
-import { pickRecordTitle } from "@/lib/titles";
-import { displayCover, withDisplayCovers, type CoverBearing, type ResolvedCover } from "@/lib/cover";
+import { useDefinitions } from "@/lib/definitions";
+import { withDisplayCovers } from "@/lib/cover";
 import { PageContainer, PageShell } from "@/components/ui/PageShell";
 import { SectionTitle } from "@/components/ui/SectionTitle";
-import { useTitleDisplayOrder } from "@/hooks/useTitleDisplayOrder";
 import { useAuth } from "@/lib/authContext";
 import { HOME_FEED_CACHE_PREFIX, hasSessionHint } from "@/lib/sessionHint";
 import { isAdultEntity, useAdultContentMode } from "@/lib/adultContent";
-import { EntityCard } from "@/components/common/EntityCard";
-import { EntityCardGrid } from "@/components/common/EntityCardGrid";
+import { ShelfCards, useShelfColumns } from "@/components/home/ShelfCards";
 import { fetchApi } from "@/lib/api";
 import { localizeCatalogError } from "@/lib/catalogErrors";
 import { HomeCustomizeModal } from "@/components/home/HomeCustomizeModal";
@@ -22,30 +19,15 @@ import {
   EMPTY_PREFERENCES,
   iconFor,
   normalizePreferences,
-  shelfExploreParam,
+  shelfPageHref,
   shelfPreview,
   shelfTitle,
+  type FeedSection,
   type HomePreferences,
+  type ShelfFeed,
   type ShelfLike,
 } from "@/lib/homeSections";
 import { ArrowRight, ChevronDown, Sparkles, Sliders } from "lucide-react";
-
-/** 首页分区条目：图片结构复用 lib/cover 的 CoverBearing（首张即封面只在那一处定义）。 */
-type EntityItem = CoverBearing & {
-  id: string;
-  kind: string;
-  title: string;
-  original_language?: string;
-  translations?: Record<
-    string,
-    { title?: string; nonofficial?: boolean; summary?: string; aliases?: string[]; nonofficial_aliases?: string[] }
-  >;
-  attributes?: Record<string, unknown>;
-  version?: number;
-};
-
-// 分区定义（含 source：system 只能隐藏、custom 可删除）与图标集见 lib/homeSections.ts。
-type FeedSection = { shelf: ShelfLike; items: EntityItem[]; total?: number };
 
 const HOME_FEED_CACHE_TTL_MS = 60_000;
 
@@ -82,9 +64,8 @@ function clearHomeFeedCache(): void {
 }
 
 export default function HomePage() {
-  const { t, tr, locale } = useI18n();
+  const { t, locale } = useI18n();
   const { definitions, kinds } = useDefinitions();
-  const titleOrder = useTitleDisplayOrder();
   const { user, loading: authLoading } = useAuth();
   const { mode: adultMode } = useAdultContentMode();
 
@@ -109,7 +90,7 @@ export default function HomePage() {
     try {
       // 统一走 fetchApi：同域 Cookie、语言头与错误处理保持一致。
       // 用 components/catalog 的 api() 只会发 cookie，带身份的偏好不会被识别。
-      const r = await fetchApi<{ items: FeedSection[]; covers?: Record<string, ResolvedCover> }>("/catalog/shelves/feed?per_shelf=14");
+      const r = await fetchApi<ShelfFeed>("/catalog/shelves/feed?per_shelf=14");
       if (reqId !== feedRequestIdRef.current) return;
       const next = Array.isArray(r.items) ? r.items.map((section) => ({ ...section, items: withDisplayCovers(section.items, r.covers) })) : [];
       hasSectionsRef.current = next.length > 0;
@@ -164,18 +145,7 @@ export default function HomePage() {
     [sections, adultMode],
   );
 
-  // 同一容器只测量一次，所有分区和加载占位共用列数，小屏至少保留两列。
-  const feedRef = useRef<HTMLDivElement>(null);
-  const [measuredColumns, setMeasuredColumns] = useState<number | null>(null);
-  const columns = measuredColumns ?? 3;
-  useEffect(() => {
-    const observer = new ResizeObserver(([entry]) => {
-      const width = entry.contentRect.width;
-      setMeasuredColumns(width < 310 ? 2 : Math.min(7, Math.max(3, Math.floor(width / 152))));
-    });
-    observer.observe(feedRef.current!);
-    return () => observer.disconnect();
-  }, []);
+  const { feedRef, measuredColumns, columns } = useShelfColumns();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   // 直接打开带分区锚点的地址时，浏览器首次定位早于异步列表挂载。只补一次，
@@ -331,24 +301,6 @@ export default function HomePage() {
             const canExpand = preview.length < items.length;
             const open = canExpand && expanded[shelf.slug] === true;
             const gridId = `shelf-items-${shelf.slug}`;
-            const mixedKinds = items.some((item) => item.kind !== items[0].kind);
-            const cards = (open ? items : preview).map((item) => (
-              <EntityCard
-                key={item.id}
-                id={item.id}
-                kind={item.kind}
-                badgeLabel={mixedKinds || item.kind !== "work" ? badgeFor(item.kind, kinds, locale, tr) : undefined}
-                title={pickRecordTitle(locale, item.translations, item.title, {
-                  order: titleOrder,
-                  originalLanguage: item.original_language,
-                })}
-                baseTitle={item.title}
-                tags={getEntityTagLabels(definitions, item.kind, item.attributes, locale)}
-                pictureUrl={displayCover(item).url}
-                compact
-                isAdult={isAdultEntity(item)}
-              />
-            ));
             return (
               <section key={shelf.slug} id={`shelf-${shelf.slug}`} aria-labelledby={`shelf-title-${shelf.slug}`} className="scroll-mt-[calc(var(--mf-header-h)+1rem)] space-y-2">
                 <SectionTitle
@@ -365,7 +317,7 @@ export default function HomePage() {
                         </button>
                       )}
                       <Link
-                        href={"/explore?" + shelfExploreParam(shelf)}
+                        href={shelfPageHref(shelf.slug)}
                         className="mf-focus inline-flex items-center gap-1 min-h-11 sm:min-h-9 text-sm font-medium text-primary hover:underline"
                       >
                         <span>{t("home.viewAll")}</span>
@@ -380,7 +332,7 @@ export default function HomePage() {
                   </span>
                 </SectionTitle>
 
-                <EntityCardGrid id={gridId} columns={columns} compact>{cards}</EntityCardGrid>
+                <ShelfCards id={gridId} columns={columns} shelf={shelf} items={open ? items : preview} />
               </section>
             );
           })
@@ -419,14 +371,4 @@ export default function HomePage() {
       </footer>
     </div>
   );
-}
-
-// 非作品或混合类型时显示实体类型角标。业务类型仍由卡片正文中的动态标签呈现。
-function badgeFor(
-  kind: string,
-  kinds: KindMap | null,
-  loc: string,
-  translate: (k: string, f: string) => string,
-): string {
-  return getKindName(kinds, kind, loc, translate("catalog.kind." + kind, kind));
 }
