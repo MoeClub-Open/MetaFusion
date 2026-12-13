@@ -24,6 +24,8 @@ const COLLAPSED_COUNT = 24;
 
 interface StaffCharacterSectionProps {
   credits: StaffCredit[];
+  /** 嵌入关系目录时，统一使用目录筛选，不再维护第二组关系选择。 */
+  sharedFilters?: boolean;
 }
 
 /** 同一角色可有多条配音：不同演员、语言、适用篇目各自保留，不互相覆盖。 */
@@ -119,7 +121,7 @@ function StaffRow({ credit, role }: { credit: StaffCredit; role: string }) {
   );
 }
 
-export function StaffCharacterSection({ credits }: StaffCharacterSectionProps) {
+export function StaffCharacterSection({ credits, sharedFilters }: StaffCharacterSectionProps) {
   const { t } = useI18n();
   const { user } = useAuth();
   const allowOps = can(user, CATALOG_ENTITY_EDIT);
@@ -234,7 +236,7 @@ export function StaffCharacterSection({ credits }: StaffCharacterSectionProps) {
 
   return (
     <div className="p-3 rounded-card border border-line bg-surfaceSubtle space-y-3 mt-2 animate-fade-in">
-      <div className="flex items-center justify-between border-b border-line-subtle pb-2">
+      {!sharedFilters && <div className="flex items-center justify-between border-b border-line-subtle pb-2">
         <div className="flex items-center gap-1.5 text-xs font-mono flex-wrap">
           <button
             type="button"
@@ -261,7 +263,7 @@ export function StaffCharacterSection({ credits }: StaffCharacterSectionProps) {
             </>
           )}
         </div>
-      </div>
+      </div>}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2 items-start">
         {visibleItems.map((entry) => entry.kind === "character" ? (
           <CharacterCard key={entry.key} item={entry.item} />

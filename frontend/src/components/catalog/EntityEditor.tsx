@@ -1,6 +1,8 @@
 "use client";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import { WorkbenchProvider } from "@/components/workbench/WorkbenchProvider";
+import { EditorDesk } from "./EditorDesk";
+import type { EditorChange } from "./editorChanges";
 import { Loader2, Upload } from "lucide-react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { api, Entity, emptyEntity, local } from "./api";
@@ -138,7 +140,7 @@ export function EntityEditor({
   const [fieldSearch, setFieldSearch] = useState("");
   const errorRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLFormElement>(null);
-  const baselineRef = useRef(JSON.stringify({ entity: e, relations: pendingRelations }));
+  const baselineRef = useRef(e);
   const initialKindAppliedRef = useRef(!!initial || kindOptions.length > 0);
   useEffect(() => {
     // 首次渲染时 definitions 可能尚未到达；预选只在种类清单加载后应用一次。
@@ -146,10 +148,10 @@ export function EntityEditor({
     initialKindAppliedRef.current = true;
     if (!initialKind || !kindOptions.includes(initialKind) || e.kind === initialKind) return;
     const selected = { ...e, kind: initialKind };
-    baselineRef.current = JSON.stringify({ entity: selected, relations: pendingRelations });
+    baselineRef.current = selected;
     setE(selected);
   }, [initialKind, kindOptions, e, pendingRelations]);
-  const dirty = baselineRef.current !== JSON.stringify({ entity: e, relations: pendingRelations });
+  const dirty = pendingRelations.length > 0 || JSON.stringify(baselineRef.current) !== JSON.stringify(e);
   useEffect(() => {
     if (!dirty) return;
     const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
@@ -219,7 +221,7 @@ export function EntityEditor({
       if (document) initialKindAppliedRef.current = true;
       setE(next);
       setSelectedFields(Object.keys(next.attributes || {}));
-      baselineRef.current = JSON.stringify({ entity: next, relations: [] });
+      baselineRef.current = next;
       baseEntity.current = object?.document ? normalizeEditorEntity(object.document) : undefined;
       setPendingRelations([]);
       setWorkspace(copy);
@@ -610,7 +612,7 @@ export function EntityEditor({
       setE(out);
       setWorkspace(result.workspace);
       setPendingRelations([]);
-      baselineRef.current = JSON.stringify({ entity: out, relations: [] });
+      baselineRef.current = out;
       setSaved(true);
       setMergeNotice(false);
       const url = new URL(window.location.href);
@@ -634,7 +636,7 @@ export function EntityEditor({
     baseEntity.current = current;
     setE(merged);
     setWorkspace(copy);
-    baselineRef.current = JSON.stringify({ entity: current, relations: [] });
+    baselineRef.current = current;
     setLocalMerge(undefined);
     setLocalChoices({});
     setError("");
@@ -691,59 +693,51 @@ export function EntityEditor({
   ];
   const activeSection = editorSections.some((section) => section.id === requestedSection) ? requestedSection : "basic";
   const sectionIndex = editorSections.findIndex((section) => section.id === activeSection);
-  const changeSection = (id: string) => {
+  const changeSection = (id: string, change?: EditorChange) => {
+    if (change?.language && localeCodes.includes(change.language)) setLocalePick(change.language);
     setRequestedSection(id);
     editorRef.current?.scrollIntoView({ block: "start" });
+    if (!change) return;
+    // 等目标面板可见后再定位。折叠的存档字段也可从检查器直接访问。
+    requestAnimationFrame(() => {
+      const field = change.attribute ? `attributes.${change.attribute}` : change.field;
+      const target = editorRef.current?.querySelector<HTMLElement>(`[data-editor-field="${CSS.escape(field)}"]`);
+      if (!target) return;
+      const details = target.closest("details");
+      if (details) details.open = true;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "center" });
+    });
   };
   const searchableFields = applicableFields.filter(([code, field]) => code !== "tags" &&
     `${code} ${local(field.names, locale, "", code)}`.toLocaleLowerCase().includes(fieldSearch.trim().toLocaleLowerCase()));
   return (
+    <WorkbenchProvider>
     <WorkspaceEntityPickerProvider value={workspace}>
-    <form ref={editorRef} onSubmit={save} noValidate className="cv-form cv-entity-editor"
+    <form ref={editorRef} onSubmit={save} noValidate className="cv-entity-editor"
+      onKeyDown={(event) => {
+        if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "s" || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        if (!event.repeat && !busy && !localMerge && uploadingIndex === null && !uncertainCreate) event.currentTarget.requestSubmit();
+      }}
       style={{ "--cv-editor-top": initial ? "calc(var(--mf-header-h) + 3rem)" : "var(--mf-header-h)" } as React.CSSProperties}>
       <fieldset disabled={busy || !!localMerge || uploadingIndex !== null} inert={busy || !!localMerge || uploadingIndex !== null} className="contents">
-      <div className="cv-heading">
-        <h1>{t(initial ? "catalog.edit" : "catalog.create")}</h1>
-        <span className="cv-hint" aria-live="polite">{t(dirty ? "editor.unsaved" : "editor.draftUnchanged")}</span>
-      </div>
-      <div className="cv-row">
-        <Link href={`/workspaces/${workspace.id}`} className="text-primary underline">{t("collaboration.editor.openWorkspace")}</Link>
-        {saved && <span role="status">{t("collaboration.editor.saved")}</span>}
-        {mergeNotice && <span role="status">{t("collaboration.editor.merged")}</span>}
-      </div>
+      <EditorDesk editorId={editorId} entity={e} baseline={baselineRef.current} workspace={workspace}
+        assetContext={workspaceAssetContext} pendingCount={pendingRelations.length}
+        dirty={dirty} saving={busy} saved={saved} saveDisabled={busy || uploadingIndex !== null || uncertainCreate}
+        sections={editorSections} active={activeSection} onSelect={changeSection}>
+      <div className="cv-form">
+      {mergeNotice && <span role="status">{t("collaboration.editor.merged")}</span>}
       <div ref={errorRef} tabIndex={-1} hidden={!error}>
         <ErrorMessage error={error} />
         {!uncertainCreate && <button type="button" disabled={busy} onClick={() => void mergeLocalChanges()}>{t("collaboration.editor.reload")}</button>}
       </div>
-      <div className="cv-editor-navigation">
-        <div role="tablist" aria-label={t("editor.sections")} className="cv-editor-tabs">
-          {editorSections.map((section, index) => <button type="button" role="tab" key={section.id}
-            id={`${editorId}-${section.id}-tab`} aria-controls={`${editorId}-${section.id}-panel`}
-            aria-selected={activeSection === section.id} tabIndex={activeSection === section.id ? 0 : -1}
-            disabled={busy} onClick={() => changeSection(section.id)} onKeyDown={(event) => {
-              let next = index;
-              if (event.key === "ArrowRight") next = (index + 1) % editorSections.length;
-              else if (event.key === "ArrowLeft") next = (index - 1 + editorSections.length) % editorSections.length;
-              else if (event.key === "Home") next = 0;
-              else if (event.key === "End") next = editorSections.length - 1;
-              else return;
-              event.preventDefault(); changeSection(editorSections[next].id);
-              document.getElementById(`${editorId}-${editorSections[next].id}-tab`)?.focus();
-            }}>{section.label}</button>)}
-        </div>
-        <div className="cv-editor-context">
-          <p><span>{kindLabel(e.kind)}</span><strong>{e.title.trim() || t("editor.untitled")}</strong></p>
-          <button type="submit" className="cv-primary" disabled={busy || uploadingIndex !== null || uncertainCreate}>
-            {t(busy ? "catalog.saving" : "collaboration.editor.save")}
-          </button>
-        </div>
-        {uploadingIndex !== null && <p className="cv-hint" role="status">{t("editor.pictureUploading", { progress: uploadProgress })}</p>}
-      </div>
+      {uploadingIndex !== null && <p className="cv-hint" role="status">{t("editor.pictureUploading", { progress: uploadProgress })}</p>}
       <EditorPanel name="basic" active={activeSection} editorId={editorId}>
       <fieldset>
         <legend>{t("catalog.identity")}</legend>
         <div className="cv-grid">
-          <label>
+          <label data-editor-field="kind" tabIndex={-1}>
             {t("catalog.kindLabel")}
             <Select
               value={e.kind}
@@ -757,7 +751,7 @@ export function EntityEditor({
               aria-label={t("catalog.kindLabel")}
             />
           </label>
-          <label>
+          <label data-editor-field="title" tabIndex={-1}>
             {t("catalog.title")}
             <input
               required
@@ -785,7 +779,7 @@ export function EntityEditor({
               </span>
             )}
           </label>
-          <label>
+          <label data-editor-field="original_language" tabIndex={-1}>
             {t("catalog.originalLanguage")}
             <LanguagePicker variant="field" label={languageLabel(e.original_language) || t("catalog.originalLanguage")}
               ariaLabel={t("catalog.originalLanguage")} onSelect={(code) => patch({ original_language: code })}/>
@@ -796,7 +790,7 @@ export function EntityEditor({
             详情页标签区块与 /explore?tags= 检索都读它，不兼任业务分类。
             这里恒显示/提交**原始 tag code**：展示端的本地化名（getTagName）只用于读，
             不能作为输入框回显值，否则保存会把本地化名写回数据、检索参数随之失效。 */}
-        <div className="cv-tags">
+        <div className="cv-tags" data-editor-field="attributes.tags" tabIndex={-1}>
           <label>
             {t("catalog.tagsLabel")}
             <input
@@ -834,7 +828,7 @@ export function EntityEditor({
           <p className="cv-hint">{t("catalog.tagsHint")}</p>
         </div>
       </fieldset>
-      <fieldset>
+      <fieldset data-editor-field="translations" tabIndex={-1}>
         <legend>{t("catalog.translations")}</legend>
         {/* 语种选择器 + 当前语种字段：语种一多不再每语种铺一块。
             下拉选项来自已添加语种；新增语种走可搜索的语言选择器（不必知道代码）。 */}
@@ -954,7 +948,7 @@ export function EntityEditor({
       </fieldset>
       </EditorPanel>
       <EditorPanel name="article" active={activeSection} editorId={editorId}>
-        <fieldset>
+        <fieldset data-editor-field="body" tabIndex={-1}>
           <legend>{t("catalog.article.body")}</legend>
           <div className="cv-row cv-localebar">
             {localeCodes.length > 0 && <Select value={activeLocale} aria-label={t("catalog.article.language")} fullWidth={false}
@@ -977,7 +971,7 @@ export function EntityEditor({
             const targets = f.target_kinds && f.target_kinds.length > 0 ? f.target_kinds : [e.kind];
             const scope = f.scoped_by ? String((e as Record<string, unknown>)[f.scoped_by] || "") : "";
             return (
-              <label key={f.code}>
+              <label key={f.code} data-editor-field={f.code} tabIndex={-1}>
                 {local(f.names, locale, "", t("catalog.parent"))}
                 <EntityPicker
                   kinds={targets}
@@ -990,7 +984,7 @@ export function EntityEditor({
           })}
           {["content_unit", "expression", "release", "medium", "track"].includes(e.kind) && (
             <>
-              <label>
+              <label data-editor-field="position" tabIndex={-1}>
                 {t("catalog.position")}
                 <input
                   type="number"
@@ -999,7 +993,7 @@ export function EntityEditor({
                   onChange={(x) => patch({ position: Number(x.target.value) })}
                 />
               </label>
-              <label>
+              <label data-editor-field="number" tabIndex={-1}>
                 {t("catalog.number")}
                 <input
                   value={e.number}
@@ -1012,7 +1006,7 @@ export function EntityEditor({
         {/* 发行对象入口由 definitions.structure 声明。 */}
         {defs?.structure?.[e.kind]?.subjects === true && (
           <>
-            <h3>{t("catalog.subjects")}</h3>
+            <h3 data-editor-field="subjects" tabIndex={-1}>{t("catalog.subjects")}</h3>
             {e.subjects.map((s, i) => (
               <div className="cv-row" key={i}>
                 <EntityPicker
@@ -1086,7 +1080,7 @@ export function EntityEditor({
         {/* 收录内容：由 definitions 声明（structure.track.contents）。 */}
         {defs?.structure?.[e.kind]?.contents === true && (
           <>
-            <h3>{t("catalog.contents")}</h3>
+            <h3 data-editor-field="contents" tabIndex={-1}>{t("catalog.contents")}</h3>
             {e.contents.map((c, i) => (
               <div className="cv-group" key={i}>
                 <EntityPicker
@@ -1194,6 +1188,7 @@ export function EntityEditor({
       {/* 关系与实体共用服务器工作副本。 */}
       <EditorPanel name="relations" active={activeSection} editorId={editorId}>
       <RelationEditorField
+        active={activeSection === "relations"}
         workspaceId={workspace.id}
         workspaceVersion={workspace.version}
         onWorkspaceChange={(next) => setWorkspace((current) => current ? {
@@ -1245,7 +1240,7 @@ export function EntityEditor({
               </h4>
               <div className="cv-grid">
                 {sec.fields.map((k) => (
-                  <label key={k}>
+                  <label key={k} data-editor-field={`attributes.${k}`} tabIndex={-1}>
                     {local(d.fields[k]?.names, locale, "", k)}
                     {d.fields[k]?.required && " *"}
                     <FieldInput
@@ -1278,7 +1273,7 @@ export function EntityEditor({
               <h4 className="cv-section-title">{t("catalog.otherInfo")}</h4>
               <div className="cv-grid">
                 {restFields.map((k) => (
-                  <label key={k}>
+                  <label key={k} data-editor-field={`attributes.${k}`} tabIndex={-1}>
                     {local(d.fields[k]?.names, locale, "", k)}
                     {d.fields[k]?.required && " *"}
                     <FieldInput
@@ -1311,7 +1306,7 @@ export function EntityEditor({
               <summary className="cv-section-title">{t("catalog.hiddenFields")}</summary>
               <div className="cv-grid">
                 {foldedFields.map((k) => (
-                  <label key={k}>
+                  <label key={k} data-editor-field={`attributes.${k}`} tabIndex={-1}>
                     {local(d.fields[k]?.names, locale, "", k)}
                     {d.fields[k]?.required && " *"}
                     <FieldInput
@@ -1343,7 +1338,7 @@ export function EntityEditor({
       )}
       </EditorPanel>}
       <EditorPanel name="media" active={activeSection} editorId={editorId}>
-      <fieldset>
+      <fieldset data-editor-field="external_links" tabIndex={-1}>
         <legend>{t("catalog.externalLinks")}</legend>
         {(e.external_links || []).map((link, idx) => (
           <div key={idx} className="cv-group">
@@ -1522,7 +1517,7 @@ export function EntityEditor({
           </button>
         </div>
       </fieldset>
-      <fieldset>
+      <fieldset data-editor-field="pictures" tabIndex={-1}>
         <legend>{t("catalog.pictures")}</legend>
         <p className="cv-hint">{t("catalog.pictureOrderHint")}</p>
         <p className="cv-hint">
@@ -1863,6 +1858,8 @@ export function EntityEditor({
           ? <button type="button" className="cv-primary" disabled={busy} onClick={() => changeSection(editorSections[sectionIndex + 1].id)}>{t("editor.nextSection")}</button>
           : <button type="submit" className="cv-primary" disabled={busy || uploadingIndex !== null || uncertainCreate}>{t(busy ? "catalog.saving" : "collaboration.editor.save")}</button>}
       </div>
+      </div>
+      </EditorDesk>
       <ConfirmDialog
         open={!!requestedKind}
         title={t("catalog.changeKind.title")}
@@ -1872,7 +1869,7 @@ export function EntityEditor({
         onConfirm={() => { if (requestedKind) applyKindChange(requestedKind); }}
       />
       </fieldset>
-      {localMerge && <section className="space-y-4 rounded-panel border border-line bg-surface p-4" aria-label={t("collaboration.editor.merge")}>
+      {localMerge && <section className="cv-form mt-4 space-y-4 rounded-panel border border-line bg-surface p-4" aria-label={t("collaboration.editor.merge")}>
         <h2>{t("collaboration.editor.merge")}</h2>
         {error && <p role="alert" className="cv-error">{error}</p>}
         {localMerge.rebase.conflicts.map((conflict) => <fieldset key={conflict.pointer} className="space-y-2">
@@ -1894,5 +1891,6 @@ export function EntityEditor({
       </section>}
     </form>
     </WorkspaceEntityPickerProvider>
+    </WorkbenchProvider>
   );
 }

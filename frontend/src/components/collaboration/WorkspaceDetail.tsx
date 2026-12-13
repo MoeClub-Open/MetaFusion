@@ -10,7 +10,7 @@ import {
   createWorkspaceCommit, getWorkspace, listWorkspaceCommits, pushWorkspace, rebaseWorkspace,
   updateWorkspace, updateWorkspaceMembers, getCatalogHead,
   type CatalogObject, type ConflictResolution, type PushResult, type Workspace,
-  type WorkspaceChange, type WorkspaceCommit, type WorkspaceConflict, type WorkspaceObject,
+  type WorkspaceChange, type WorkspaceCommit, type WorkspaceConflict,
 } from "@/lib/api/collaboration";
 import { can, CATALOG_REVIEW_BYPASS } from "@/lib/permissions";
 import { localizeCatalogError } from "@/lib/catalogErrors";
@@ -21,6 +21,7 @@ import { PageHeader } from "@/components/ui/PageShell";
 import { LoginPrompt } from "@/components/common/LoginPrompt";
 
 import { ConflictValue } from "./ConflictValue";
+import { WorkspaceChanges } from "./WorkspaceChanges";
 import { WorkspaceVersionTools } from "./WorkspaceVersionTools";
 
 const panel = "rounded-panel border border-line bg-surface p-4 sm:p-5";
@@ -31,33 +32,6 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function objectTitle(document: CatalogObject | null, id: string): string {
   return typeof document?.title === "string" && document.title ? document.title : id;
-}
-
-function editLink(object: WorkspaceObject, workspaceId: string, objects: WorkspaceObject[]): string | null {
-  const query = new URLSearchParams({ workspace: workspaceId });
-  if (object.target === "entity") {
-    if (!object.document) return null;
-    if (object.base === null) {
-      query.set("entity", object.id);
-      if (typeof object.document.kind === "string") query.set("kind", object.document.kind);
-      return `/new?${query}`;
-    }
-    query.set("edit", "1");
-    return `/catalog/${object.id}?${query}`;
-  }
-  const document = object.document ?? object.committed ?? object.base;
-  const source = document?.source_id;
-  if (typeof source !== "string") return null;
-  const draftSource = objects.find(item => item.target === "entity" && item.id === source && item.base === null && item.document);
-  if (draftSource) {
-    query.set("entity", source);
-    if (typeof draftSource.document?.kind === "string") query.set("kind", draftSource.document.kind);
-    query.set("section", "relations");
-    return `/new?${query}`;
-  }
-  query.set("edit", "1");
-  query.set("section", "relations");
-  return `/catalog/${source}?${query}`;
 }
 
 function version(document: CatalogObject | null, fallback: number): number {
@@ -247,8 +221,18 @@ export function WorkspaceDetail({ id }: { id: string }) {
     <Link href="/workspaces" className="inline-flex items-center gap-2 text-sm text-text-muted hover:text-primary"><ArrowLeft className="h-4 w-4" aria-hidden="true" />{t("collaboration.myWorkspaces")}</Link>
     {error && <div role="alert" className="rounded-md border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}</div>}
     {!workspace ? <button type="button" disabled={!!busy} className={button} onClick={() => void run("refresh", reload)}>{t("common.refresh")}</button> : <>
-      <PageHeader icon={<GitBranch className="mt-1 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />} title={workspace.name} subtitle={t("collaboration.workspaceDescription")}
-        actions={<><span className="rounded-md border border-line bg-surfaceSubtle px-2 py-1 text-xs text-text-muted">{status(workspace.state)}</span><button type="button" className={button} disabled={!!busy} onClick={() => void run("refresh", reload)}><RefreshCw className={`h-4 w-4 ${busy === "refresh" ? "animate-spin" : ""}`} aria-hidden="true" />{t("common.refresh")}</button></>} />
+      <PageHeader icon={<GitBranch className="mt-1 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />}
+        title={workspace.name} titleClassName="break-words" subtitle={t("collaboration.workspaceDescription")}
+        actions={<>
+          <span className="inline-flex items-center gap-1.5 text-xs text-text-muted">
+            <GitCommitHorizontal className="size-4" aria-hidden />
+            {t("changeDesk.pending", { count: workspace.pending_commits })}
+          </span>
+          <span className="rounded-md border border-line bg-surfaceSubtle px-2 py-1 text-xs text-text-muted">{status(workspace.state)}</span>
+          <button type="button" className={button} disabled={!!busy} onClick={() => void run("refresh", reload)}>
+            <RefreshCw className={`h-4 w-4 ${busy === "refresh" ? "animate-spin" : ""}`} aria-hidden="true" />{t("common.refresh")}
+          </button>
+        </>} />
 
       {receipt && <section role="status" className="rounded-panel border border-success/30 bg-success/5 p-4 text-sm">
         <p className="font-medium text-text-strong">{t(receipt.applied ? "collaboration.pushApplied" : "collaboration.pushRequested")}</p>
@@ -260,19 +244,8 @@ export function WorkspaceDetail({ id }: { id: string }) {
           <section className={panel}>
             <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-semibold text-text-strong">{t("collaboration.workingChanges", { count: dirty.length })}</h2>{editable && <Link href={`/new?workspace=${id}`} className={button}><Plus className="h-4 w-4" aria-hidden="true" />{t("collaboration.createRecord")}</Link>}</div>
             <p className="mt-1 text-sm text-text-muted">{t("collaboration.workingChangesHint")}</p>
-            {!workspace.objects.length ? <p className="mt-4 text-sm text-text-muted">{t("collaboration.emptyWorkspace")}</p> : <ul className="mt-4 divide-y divide-line">
-              {workspace.objects.map(object => {
-                const href = editLink(object, id, workspace.objects);
-                return <li key={`${object.target}:${object.id}`} className="flex min-w-0 flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0"><p className="break-words text-sm font-medium text-text-strong">{objectTitle(object.document ?? object.committed ?? object.base, object.id)}</p>
-                    <p className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs text-text-muted"><span>{t(`collaboration.${object.target}`)}</span><span>{t(object.dirty ? "collaboration.uncommitted" : "collaboration.committed")}</span>{!object.document && <span className="text-danger">{t("collaboration.removed")}</span>}</p></div>
-                  <div className="flex shrink-0 flex-wrap gap-2">
-                    {object.dirty && <button type="button" className={button} onClick={() => openDiff({ target: object.target, id: object.id, base_version: object.base_version, base: object.base, before: object.committed, after: object.document }, t("collaboration.committedVersion"), t("collaboration.workingCopy"))}>{t("collaboration.viewDiff")}</button>}
-                    {href && editable && <Link href={href} className={button}>{t("collaboration.edit")}</Link>}
-                  </div>
-                </li>;
-              })}
-            </ul>}
+            {!workspace.objects.length ? <p className="mt-4 text-sm text-text-muted">{t("collaboration.emptyWorkspace")}</p> :
+              <WorkspaceChanges workspace={workspace} editable={editable} openDiff={openDiff} />}
             {editable && <form className="mt-4 space-y-3 border-t border-line pt-4" onSubmit={event => { event.preventDefault(); commit(); }}>
               <label className="block space-y-1.5 text-sm font-medium text-text-body"><span>{t("collaboration.commitMessage")}</span><textarea className={input} rows={3} value={message} onChange={event => setMessage(event.target.value)} placeholder={t("collaboration.commitMessagePlaceholder")} maxLength={2000} /></label>
               <button type="submit" className={primary} disabled={!!busy || !dirty.length || !message.trim()}><GitCommitHorizontal className="h-4 w-4" aria-hidden="true" />{t(busy === "commit" ? "collaboration.committing" : "collaboration.commitChanges", { count: dirty.length })}</button>

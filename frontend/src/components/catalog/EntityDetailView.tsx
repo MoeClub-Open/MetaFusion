@@ -14,7 +14,6 @@ import { fetchEntityTimeline, type EntityAsOfResponse } from "@/lib/api/temporal
 import FavoriteButton from "@/components/FavoriteButton";
 import { WorkFacts, entityBadges, entityHasFacts } from "@/components/work/WorkFacts";
 import { EntityIdentityHeader } from "@/components/entity/EntityIdentityHeader";
-import { EntityEditor } from "@/components/catalog/EntityEditor";
 import { useCatalog } from "@/components/catalog/CatalogProvider";
 import {
   api,
@@ -50,15 +49,14 @@ import {
 import type { EntityComment, EntityCollectionRef } from "@/lib/api";
 import { EntityRevisions } from "./EntityRevisions";
 import { QualityBadge } from "./QualityBadge";
-import { EntityRelationDirectory } from "@/components/entity/EntityRelationDirectory";
+import { EntityRelationDirectory, type RelationView } from "@/components/entity/EntityRelationDirectory";
 import { EntityRelationOverview } from "@/components/entity/EntityRelationOverview";
 import { PageShell, PageContainer } from "@/components/ui/PageShell";
 import { TabPanel } from "@/components/ui/TabPanel";
 import { Card, CardTitle } from "@/components/ui/Card";
 import { LoginPrompt } from "@/components/common/LoginPrompt";
 import { SectionTitle } from "@/components/ui/SectionTitle";
-import { StaffCharacterSection } from "@/components/entity/StaffCharacterSection";
-import { buildStaffCredits, isCreditRelation, unrenderedCreditRelations } from "@/components/entity/staffCredits";
+import { buildStaffCredits, isCreditRelation } from "@/components/entity/staffCredits";
 import { TabBar, useHashTab, TabItem } from "@/components/catalog/DetailTabs";
 import { ExternalAuthorityLinks } from "@/components/entity/ExternalAuthorityLinks";
 import { AggregateRelationList, useAggregateRelations } from "@/components/catalog/AggregateRelationList";
@@ -108,13 +106,8 @@ import {
   ListTree,
 } from "lucide-react";
 
-const InteractiveRelationGraph = dynamic(
-  () =>
-    import("@/components/graph/InteractiveRelationGraph").then(
-      (m) => m.InteractiveRelationGraph
-    ),
-  { ssr: false }
-);
+// 仅在进入编辑工作区时加载复杂表单与工作台组件。
+const EntityEditor = dynamic(() => import("@/components/catalog/EntityEditor").then((m) => m.EntityEditor));
 
 /** 关系端点的展示题名：本地化题名 → 原语言题名 → id，绝不返回空串（不出现空标题）。 */
 const endTitleOf = (
@@ -207,8 +200,8 @@ export function EntityDetailView({ id }: { id: string }) {
   const [copiedLink, setCopiedLink] = useState(false);
   // 复制失败的分支：null 表示没有失败。复制不是"点了没反应"的动作，失败必须可见。
   const [copyFailed, setCopyFailed] = useState<"id" | "link" | null>(null);
-  const [relationViewMode, setRelationViewMode] = useState<"cards" | "graph">("cards");
-  const [staffViewMode, setStaffViewMode] = useState<"cards" | "graph">("cards");
+  const [relationViewMode, setRelationViewMode] = useState<RelationView>("cards");
+  const [staffViewMode, setStaffViewMode] = useState<RelationView>("cards");
   const [activeAsOf, setActiveAsOf] = useState<EntityAsOfResponse | null>(null);
   const [timelineEventCount, setTimelineEventCount] = useState<number | undefined>(undefined);
   const [revealedAdultImages, setRevealedAdultImages] = useState(false);
@@ -651,7 +644,7 @@ export function EntityDetailView({ id }: { id: string }) {
           if (!seenStructRels.has(sk)) {
             seenStructRels.add(sk);
             structRels.push({
-              id: `struct-rel:${sk}`,
+              id: `struct:${edgeKey}`,
               type: mapped.rule,
               source_id: mapped.src,
               target_id: mapped.tgt,
@@ -775,7 +768,7 @@ export function EntityDetailView({ id }: { id: string }) {
         if (!seenStructRels.has(sk)) {
           seenStructRels.add(sk);
           structRels.push({
-            id: `dir-rel:${sk}`,
+            id: `dir:${edgeKey}`,
             type: dr.type,
             source_id: dr.source_id,
             target_id: dr.target_id,
@@ -928,12 +921,11 @@ export function EntityDetailView({ id }: { id: string }) {
     [entity, effectiveRelations, effectiveRelatedEntities, defs, locale, tr]
   );
 
-  // 署名语义由 definitions 决定；卡片只能呈现「主体 ↔ Agent」的直接关系。
-  // 角色自身指向作品、作为属性被引用的配音关系等不能因此从页面消失。
-  const staffRelations = useMemo(() => {
-    const cardIds = new Set(staffCredits.map((credit) => credit.id));
-    return unrenderedCreditRelations(categorizedRelations, defs, cardIds);
-  }, [categorizedRelations, staffCredits, defs]);
+  // 先将全部署名关系交给统一筛选器，目录视图再分出角色卡和普通关系。
+  const staffRelations = useMemo(
+    () => categorizedRelations.filter((r) => isCreditRelation(defs, r.type)),
+    [categorizedRelations, defs],
+  );
 
   const mediaRelations = useMemo(
     () =>
@@ -1025,7 +1017,7 @@ export function EntityDetailView({ id }: { id: string }) {
   const tabBlocks: Record<string,string> = {staff:"credits",contents:entity?.kind === "expression" ? "composition" : "directory",releases:"occurrences",relations:"relations"};
   const tabs: TabItem[] = [
     { id: "overview", label: t("entity.page.navOverview"), icon: <BookOpen className="w-3.5 h-3.5" strokeWidth={1.5} /> },
-    { id: "staff", label: t("entity.page.navStaff"), badge: sectionFailures.relations ? undefined : relationCount(staffCredits.length + staffRelations.length), visible: sectionFailures.relations || staffCredits.length + staffRelations.length > 0, icon: <Users className="w-3.5 h-3.5" strokeWidth={1.5} /> },
+    { id: "staff", label: t("entity.page.navStaff"), badge: sectionFailures.relations ? undefined : relationCount(staffRelations.length), visible: sectionFailures.relations || staffRelations.length > 0, icon: <Users className="w-3.5 h-3.5" strokeWidth={1.5} /> },
     // 作品的内容目录覆盖篇目/表达/聚合组成项，比"子实体列表"更准（子实体查询会连发行版一起带回），
     // 因此目录在场时以目录计数，且不再重复渲染子实体网格。
     { id: "contents", label: t("entity.page.navContents"), badge: entity?.kind === "expression" || sectionFailures.children ? undefined : (directoryVisible ? directoryData.items.length : children.length + (entity?.contents?.length || 0)) + aggregate.count, visible: entity?.kind === "expression" || entity?.kind === "track" || directoryVisible || sectionFailures.children || children.length > 0 || (entity?.contents?.length || 0) > 0 || aggregate.count > 0, icon: <ListTree className="w-3.5 h-3.5" strokeWidth={1.5} /> },
@@ -1093,7 +1085,7 @@ export function EntityDetailView({ id }: { id: string }) {
   if (editing) {
     return (
       <div className="min-h-screen relative flex flex-col overflow-clip">
-        <PageContainer className="sticky top-[var(--mf-header-h)] z-30 bg-surface/90 backdrop-blur-md border-b border-line py-2.5 flex items-center justify-between gap-2">
+        <PageContainer width="workspace" className="sticky top-[var(--mf-header-h)] z-30 bg-surface/90 backdrop-blur-md border-b border-line py-2.5 flex items-center justify-between gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <button
               type="button"
@@ -1112,7 +1104,7 @@ export function EntityDetailView({ id }: { id: string }) {
             {t("entity.detail.editEntity")}
           </span>
         </PageContainer>
-        <PageShell width="narrow">
+        <PageShell width="workspace" spacing="none">
           <EntityEditor
             initial={entity}
             initialSection={searchParams.get("section") || "basic"}
@@ -1635,67 +1627,19 @@ export function EntityDetailView({ id }: { id: string }) {
             {/* ============================================================ */}
             {/* Section 2: Staff & Credits (演职人员与创作者)                 */}
             {/* ============================================================ */}
-            {active === "staff" && (staffCredits.length > 0 || staffRelations.length > 0) && (
+            {active === "staff" && staffRelations.length > 0 && (
               <Card id="staff" padding="section" className="space-y-4 shadow-soft">
-                <SectionTitle
-                  icon={<Users className="w-4 h-4 text-primary" strokeWidth={1.5} />}
-                  actions={
-                    <div className="flex items-center gap-1 bg-black/[0.04] dark:bg-white/[0.06] p-0.5 rounded-lg text-xs font-mono">
-                      <button
-                        type="button"
-                        onClick={() => setStaffViewMode("cards")}
-                        className={`px-2.5 py-1 rounded-md transition-all ${
-                          staffViewMode === "cards"
-                            ? "bg-surface text-text-strong font-semibold shadow-xs"
-                            : "text-text-faint hover:text-gray-900 dark:hover:text-white"
-                        }`}
-                      >
-                        {t("relations.directory.view")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setStaffViewMode("graph")}
-                        className={`px-2.5 py-1 rounded-md transition-all ${
-                          staffViewMode === "graph"
-                            ? "bg-surface text-text-strong font-semibold shadow-xs"
-                            : "text-text-faint hover:text-gray-900 dark:hover:text-white"
-                        }`}
-                      >
-                        {t("entity.page.viewGraph")}
-                      </button>
-                    </div>
-                  }
-                >
+                <SectionTitle icon={<Users className="w-4 h-4 text-primary" strokeWidth={1.5} />}>
                   {t("entity.page.navStaff")}
-                  <span className="ml-1.5 px-2 py-0.5 rounded-chip bg-primary/10 text-primary font-mono text-[11px] font-semibold">
-                    {relationCount(staffCredits.length + staffRelations.length)}
-                  </span>
+                  <span className="ml-1.5 text-xs tabular-nums text-text-muted">{relationCount(staffRelations.length)}</span>
                 </SectionTitle>
-                {staffViewMode === "graph" ? (
-                  <InteractiveRelationGraph
-                    embedded
-                    defaultScope="relations"
-                    height="clamp(360px, 60dvh, 620px)"
-                    centerEntityId={entity.id || id}
-                    centerEntityType={entity.kind}
-                    orientation={
-                      entity.kind === "release" || entity.kind === "medium" || entity.kind === "track"
-                        ? "release"
-                        : entity.kind === "agent"
-                        ? "agent"
-                        : "work"
-                    }
-                    nodes={graphNodes}
-                    links={graphLinks}
-                  />
-                ) : (
-                  <div className="space-y-4">
-                    {staffCredits.length > 0 && <StaffCharacterSection credits={staffCredits} />}
-                    {staffRelations.length > 0 && (
-                      <EntityRelationDirectory subjectId={entity.id || id} relations={staffRelations} entities={effectiveRelatedEntities} groupOrder={relationGroupOrder} />
-                    )}
-                  </div>
-                )}
+                <EntityRelationDirectory
+                  key={entity.id || id}
+                  subjectId={entity.id || id} relations={staffRelations} entities={graphEntities}
+                  groupOrder={relationGroupOrder} credits={staffCredits}
+                  view={staffViewMode} onViewChange={setStaffViewMode}
+                  graph={{ nodes: graphNodes, links: graphLinks, centerEntityType: entity.kind }}
+                />
                 {loadAllRelationsButton}
               </Card>
             )}
@@ -1935,63 +1879,18 @@ export function EntityDetailView({ id }: { id: string }) {
             {/* ============================================================ */}
             {active === "relations" && relationsDirectoryItems.length > 0 && (
               <Card id="relations" padding="section" className="space-y-4 shadow-soft">
-                <SectionTitle
-                  icon={<Network className="w-4 h-4 text-primary" strokeWidth={1.5} />}
-                  actions={
-                    graphLinks.length > 0 ? (
-                    <div className="flex items-center gap-1 bg-black/[0.04] dark:bg-white/[0.06] p-0.5 rounded-lg text-xs font-mono">
-                    <button
-                      type="button"
-                      onClick={() => setRelationViewMode("cards")}
-                      className={`px-2.5 py-1 rounded-md transition-all ${
-                        relationViewMode === "cards"
-                          ? "bg-surface text-text-strong font-semibold shadow-xs"
-                          : "text-text-faint hover:text-gray-900 dark:hover:text-white"
-                      }`}
-                    >
-                      {t("relations.directory.view")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRelationViewMode("graph")}
-                      className={`px-2.5 py-1 rounded-md transition-all ${
-                        relationViewMode === "graph"
-                          ? "bg-surface text-text-strong font-semibold shadow-xs"
-                          : "text-text-faint hover:text-gray-900 dark:hover:text-white"
-                      }`}
-                    >
-                      {t("entity.page.viewGraph")}
-                    </button>
-                    </div>
-                    ) : undefined
-                  }
-                >
+                <SectionTitle icon={<Network className="w-4 h-4 text-primary" strokeWidth={1.5} />}>
                   {t("entity.page.relationsTitle")}
-                  <span className="ml-1.5 px-2 py-0.5 rounded-chip bg-primary/10 text-primary font-mono text-[11px] font-semibold">
+                  <span className="ml-1.5 text-xs tabular-nums text-text-muted">
                     {mediaRelations.length > 0 ? relationCount(mediaRelations.length) : relationsDirectoryItems.length}
                   </span>
                 </SectionTitle>
-
-                {relationViewMode === "graph" ? (
-                    <InteractiveRelationGraph
-                      embedded
-                      defaultScope={mediaRelations.length > 0 ? "all" : "structure"}
-                      height="clamp(360px, 60dvh, 620px)"
-                      centerEntityId={entity.id || id}
-                      centerEntityType={entity.kind}
-                      orientation={
-                        entity.kind === "release" || entity.kind === "medium" || entity.kind === "track"
-                          ? "release"
-                          : entity.kind === "agent"
-                          ? "agent"
-                          : "work"
-                      }
-                      nodes={graphNodes}
-                      links={graphLinks}
-                    />
-                ) : (
-                  <EntityRelationDirectory subjectId={entity.id || id} relations={relationsDirectoryItems} entities={graphEntities} groupOrder={relationGroupOrder} />
-                )}
+                <EntityRelationDirectory
+                  key={entity.id || id}
+                  subjectId={entity.id || id} relations={relationsDirectoryItems} entities={graphEntities}
+                  groupOrder={relationGroupOrder} view={relationViewMode} onViewChange={setRelationViewMode}
+                  graph={{ nodes: graphNodes, links: graphLinks, centerEntityType: entity.kind }}
+                />
                 {loadAllRelationsButton}
               </Card>
             )}

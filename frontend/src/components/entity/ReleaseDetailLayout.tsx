@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import dynamic from "next/dynamic";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { api, Entity, type Relation, mapLimit, title as entityTitle } from "@/components/catalog/api";
@@ -25,7 +24,7 @@ import { QualityBadge } from "@/components/catalog/QualityBadge";
 import { Card } from "@/components/ui/Card";
 import { SectionTitle } from "@/components/ui/SectionTitle";
 import { EntityStaffSection } from "@/components/entity/EntityStaffSection";
-import { EntityRelationDirectory } from "@/components/entity/EntityRelationDirectory";
+import { EntityRelationDirectory, type RelationView } from "@/components/entity/EntityRelationDirectory";
 import { EntityRelationOverview } from "@/components/entity/EntityRelationOverview";
 import { isCreditRelation } from "@/components/entity/staffCredits";
 import { AggregateRelationList } from "@/components/catalog/AggregateRelationList";
@@ -53,11 +52,6 @@ import { TabBar, useHashTab, type TabItem } from "@/components/catalog/DetailTab
 import { ExternalAuthorityLinks } from "@/components/entity/ExternalAuthorityLinks";
 import { EntityRevisions } from "@/components/catalog/EntityRevisions";
 import { EntityCommentsPanel } from "@/components/entity/EntityCommentsPanel";
-
-const InteractiveRelationGraph = dynamic(
-  () => import("@/components/graph/InteractiveRelationGraph").then((m) => m.InteractiveRelationGraph),
-  { ssr: false },
-);
 
 /** 页签没有数据时的统一占位。 */
 function EmptyPanel() {
@@ -451,7 +445,7 @@ export default function ReleaseDetailLayout() {
   const [releaseRelItems, setReleaseRelItems] = useState<RelationshipRecord[]>([]);
   const [releaseRelEntities, setReleaseRelEntities] = useState<Record<string, Entity>>({});
   const [releaseRelTruncated, setReleaseRelTruncated] = useState(false);
-  const [releaseRelView, setReleaseRelView] = useState<"cards" | "graph">("cards");
+  const [releaseRelView, setReleaseRelView] = useState<RelationView>("cards");
   const [externalGalleryIndex, setExternalGalleryIndex] = useState<number | null>(null);
   const [activeAsOf, setActiveAsOf] = useState<EntityAsOfResponse | null>(null);
   const [timelineEventCount, setTimelineEventCount] = useState<number | undefined>(undefined);
@@ -626,7 +620,7 @@ export default function ReleaseDetailLayout() {
     const addStructEdge = (parent: Entity | null | undefined, child: Entity | null | undefined, code: string, label: string) => {
       if (!parent?.id || !child?.id || parent.id === child.id) return;
       const edgeKey = `${parent.id}->${child.id}::${code}`;
-      if (seenEdges.has(edgeKey)) return;
+      if (seenEdges.has(edgeKey)) return `struct:${edgeKey}`;
       seenEdges.add(edgeKey);
       ensureNode(parent.id, 1);
       ensureNode(child.id, 1);
@@ -640,18 +634,19 @@ export default function ReleaseDetailLayout() {
         label,
         is_hierarchical: true,
       });
+      return `struct:${edgeKey}`;
     };
 
     for (const s of release.subjects || []) {
       const w = works[s.work_id];
       if (w) {
-        addStructEdge(w, release, "subject:release:work", releaseSubjectLabel);
+        const edgeId = addStructEdge(w, release, "subject:release:work", releaseSubjectLabel);
         if (w.id) {
           const sk = `${centerId}->${w.id}::structure:release_subject`;
           if (!seenStructRels.has(sk)) {
             seenStructRels.add(sk);
             structRels.push({
-              id: `struct-rel:${sk}`,
+              id: edgeId,
               type: "structure:release_subject",
               source_id: centerId,
               target_id: w.id,
@@ -669,12 +664,12 @@ export default function ReleaseDetailLayout() {
       if (med.parent_id && medMap.has(med.parent_id)) {
         addStructEdge(medMap.get(med.parent_id), med, "parent_id", structFieldLabel("medium", "parent_id"));
       } else {
-        addStructEdge(release, med, "release_id", structFieldLabel("medium", "release_id"));
+        const edgeId = addStructEdge(release, med, "release_id", structFieldLabel("medium", "release_id"));
         const sk = `${centerId}->${med.id}::structure:release_medium`;
         if (!seenStructRels.has(sk)) {
           seenStructRels.add(sk);
           structRels.push({
-            id: `struct-rel:${sk}`,
+            id: edgeId,
             type: "structure:release_medium",
             source_id: centerId,
             target_id: med.id,
@@ -1828,61 +1823,19 @@ export default function ReleaseDetailLayout() {
                 <AggregateRelationList entityId={releaseId} onCount={setAggregateCount} />
         {(releaseDirectoryRelations.length > 0 || releaseGraphLinks.length > 0) && (
           <Card padding="section" className="space-y-4">
-            <SectionTitle
-              icon={<Network className="w-4 h-4 text-primary" strokeWidth={1.5} />}
-              actions={
-                releaseDirectoryRelations.length > 0 && releaseGraphLinks.length > 0 ? (
-                  <div className="flex items-center gap-1 bg-black/[0.04] dark:bg-white/[0.06] p-0.5 rounded-lg text-xs font-mono">
-                    <button
-                      type="button"
-                      onClick={() => setReleaseRelView("cards")}
-                      className={`px-2.5 py-1 rounded-md transition-all ${
-                        releaseRelView === "cards"
-                          ? "bg-surface text-text-strong font-semibold shadow-xs"
-                          : "text-text-faint hover:text-gray-900 dark:hover:text-white"
-                      }`}
-                    >
-                      {t("relations.directory.view")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setReleaseRelView("graph")}
-                      className={`px-2.5 py-1 rounded-md transition-all ${
-                        releaseRelView === "graph"
-                          ? "bg-surface text-text-strong font-semibold shadow-xs"
-                          : "text-text-faint hover:text-gray-900 dark:hover:text-white"
-                        }`}
-                    >
-                      {t("entity.page.viewGraph")}
-                    </button>
-                  </div>
-                ) : undefined
-              }
-            >
+            <SectionTitle icon={<Network className="w-4 h-4 text-primary" strokeWidth={1.5} />}>
               {t("entity.page.relationsTitle")}
-              <span className="ml-1.5 px-2 py-0.5 rounded-chip bg-primary/10 text-primary font-mono text-[11px] font-semibold">
-                {releaseDirectoryRelations.length > 0 ? releaseDirectoryRelations.length : releaseGraphLinks.length}
+              <span className="ml-1.5 text-xs tabular-nums text-text-muted">
+                {releaseDirectoryRelations.length || releaseGraphLinks.length}
               </span>
             </SectionTitle>
-            {releaseDirectoryRelations.length === 0 || releaseRelView === "graph" ? (
-              <InteractiveRelationGraph
-                embedded
-                defaultScope={extraReleaseRelations.length > 0 ? "all" : "structure"}
-                height="clamp(360px, 60dvh, 620px)"
-                centerEntityId={release.id || releaseId}
-                centerEntityType="release"
-                orientation="release"
-                nodes={releaseGraphNodes}
-                links={releaseGraphLinks}
-              />
-            ) : (
-              <EntityRelationDirectory
-                subjectId={release.id || releaseId}
-                relations={releaseDirectoryRelations}
-                entities={releaseGraphEntities}
-                groupOrder={releaseRelationGroupOrder}
-              />
-            )}
+            <EntityRelationDirectory
+              key={release.id || releaseId}
+              subjectId={release.id || releaseId} relations={releaseDirectoryRelations}
+              entities={releaseGraphEntities} groupOrder={releaseRelationGroupOrder}
+              view={releaseRelView} onViewChange={setReleaseRelView}
+              graph={{ nodes: releaseGraphNodes, links: releaseGraphLinks, centerEntityType: "release" }}
+            />
           </Card>
         )}
         {aggregateCount === 0 && expressionIds.length === 0 && releaseDirectoryRelations.length === 0 && releaseGraphLinks.length === 0 && <EmptyPanel />}

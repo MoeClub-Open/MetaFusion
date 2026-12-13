@@ -1,5 +1,8 @@
 "use client";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Alert, Button, Drawer, Input, Popconfirm } from "antd";
+import { ArrowRight, EyeOff, ListChecks, Plus, RefreshCw, Save, Search, Trash2 } from "lucide-react";
+import { definitionChanges, definitionSections, fieldRelations, matchesDefinition, type DefinitionSection } from "@/lib/definitionDesk";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
   api,
@@ -19,7 +22,7 @@ import {
   useDefinitions,
 } from "@/lib/definitions";
 import type { DynamicDefinitions } from "@/lib/definitions";
-import { ChangeNote, ErrorMessage, NamesEditor } from "./Fields";
+import { ErrorMessage, NamesEditor } from "./Fields";
 import { TemplateRulesEditor } from "./TemplateRulesEditor";
 import { RelationRulesEditor } from "./RelationRulesEditor";
 import { localizeCatalogError } from "@/lib/catalogErrors";
@@ -42,12 +45,23 @@ function Checks({
   onChange: (v: string[]) => void;
   label: string;
 }) {
+  const { t } = useI18n();
+  const [query, setQuery] = useState("");
+  const entries = Object.entries(values);
+  const large = entries.length > 15;
+  const visible = !large ? entries : entries.filter(([key, text]) =>
+    `${key} ${text}`.toLowerCase().includes(query.trim().toLowerCase()));
   return (
     <fieldset>
       <legend>{label}</legend>
-      <div className="cv-checks">
-        {Object.entries(values).map(([k, name]) => (
-          <label key={k}>
+      {large && <div className="flex items-center gap-2">
+        <input type="search" aria-label={`${t("common.search")} · ${label}`} placeholder={t("catalog.definitionSearch")}
+          value={query} onChange={(e) => setQuery(e.target.value)} />
+        <span className="shrink-0 text-xs tabular-nums text-text-muted">{selected?.length ?? 0} / {entries.length}</span>
+      </div>}
+      <div className={large ? "cv-checks max-h-48 overflow-y-auto" : "cv-checks"}>
+        {visible.map(([k, name]) => (
+          <label key={k} className="!flex-row" title={k}>
             <input
               type="checkbox"
               checked={(selected || []).includes(k)}
@@ -62,6 +76,7 @@ function Checks({
             {name}
           </label>
         ))}
+        {!visible.length && large && <p className="text-xs text-text-muted">{t("catalog.definitionEmpty")}</p>}
       </div>
     </fieldset>
   );
@@ -75,87 +90,126 @@ function TextList({
   onChange: (v: string[]) => void;
   label: string;
 }) {
+  // 输入过程中保留结尾的逗号和空格，避免受控输入把分隔符立即删除。
+  const [editing, setEditing] = useState<string>();
   return (
     <label>
       {label}
       <input
-        value={(value || []).join(", ")}
-        onChange={(e) =>
+        value={editing ?? (value || []).join(", ")}
+        onBlur={() => setEditing(undefined)}
+        onChange={(e) => {
+          setEditing(e.target.value);
           onChange(
             e.target.value
               .split(",")
               .map((x) => x.trim())
               .filter(Boolean),
-          )
-        }
+          );
+        }}
       />
     </label>
   );
 }
-function Dictionary<T extends { names: Names }>({
-  value,
-  onChange,
-  create,
-  render,
+function Dictionary<T extends { names: Names; enabled?: boolean }>({
+  value, onChange, create, render, section, context,
 }: {
   value: Record<string, T>;
   onChange: (v: Record<string, T>) => void;
   create: () => T;
   render: (item: T, change: (v: T) => void, key: string) => React.ReactNode;
+  section?: DefinitionSection;
+  context?: (item: T, key: string) => React.ReactNode;
 }) {
   const { t, locale } = useI18n();
+  const desk = useDefinitionDraft();
   const [code, setCode] = useState("");
-  const [search, setSearch] = useState("");
-  const [selectedKey, setSelectedKey] = useState("");
-  const visibleEntries = Object.entries(value).filter(([key, item]) =>
-    `${key} ${local(item.names, locale, "", key)}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
-  );
-  const activeKey = visibleEntries.some(([key]) => key === selectedKey) ? selectedKey : (visibleEntries[0]?.[0] ?? "");
+  const [adding, setAdding] = useState(false);
+  const [localView, setLocalView] = useState(emptyView);
+  const view = section ? desk.views[section] ?? emptyView : localView;
+  const updateView = (patch: Partial<typeof view>) => {
+    if (section) desk.setViews((all) => ({ ...all, [section]: { ...(all[section] ?? emptyView), ...patch } }));
+    else setLocalView((prev) => ({ ...prev, ...patch }));
+  };
+  const changes = new Map(desk.changes.filter((c) => c.section === section).map((c) => [c.code, c.action]));
+  const visibleEntries = Object.entries(value).filter(([key, item]) => matchesDefinition(key, item, view.search));
+  // 已定位的定义改名后即使不再命中搜索，也必须保留当前表单和输入焦点。
+  const activeKey = view.selected && Object.hasOwn(value, view.selected) ? view.selected : visibleEntries[0]?.[0] ?? "";
   const activeItem = activeKey ? value[activeKey] : undefined;
+  const label = (key: string, item: T) => local(item.names, locale, "", key);
+  const valid = /^[a-z][a-z0-9_]*$/.test(code) && !Object.hasOwn(value, code);
+  const add = () => {
+    if (!valid) return;
+    onChange({ ...value, [code]: create() });
+    updateView({ selected: code, search: "" });
+    setCode("");
+    setAdding(false);
+  };
+  const remove = () => {
+    const next = { ...value };
+    delete next[activeKey];
+    onChange(next);
+    updateView({ selected: "" });
+  };
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col gap-3 rounded-xl border border-line-subtle bg-surfaceSubtle p-3 sm:flex-row sm:items-end">
-        <label className="min-w-0 flex-1">
-          {t("catalog.code")}
-          <input value={code} onChange={(e) => setCode(e.target.value)} pattern="[a-z][a-z0-9_]*" />
-        </label>
-        <button type="button" disabled={!/^[a-z][a-z0-9_]*$/.test(code) || !!value[code]} onClick={() => {
-          onChange({ ...value, [code]: create() });
-          setSelectedKey(code);
-          setSearch("");
-          setCode("");
-        }}>{t("catalog.add")}</button>
-      </div>
-      <div className="grid gap-4 xl:grid-cols-[15rem_minmax(0,1fr)]">
-        <div className="min-w-0 rounded-xl border border-line-subtle bg-surfaceSubtle p-3">
-          <label className="sr-only" htmlFor="definition-search">{t("catalog.definitionSearch")}</label>
-          <input id="definition-search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("catalog.definitionSearch")} className="w-full" />
-          <p className="my-2 text-xs text-text-faint">{t("catalog.definitionCount", { count: visibleEntries.length })}</p>
-          <div className="max-h-[28rem] space-y-1 overflow-y-auto">
-            {visibleEntries.map(([key, item]) => (
-              <button key={key} type="button" onClick={() => setSelectedKey(key)} aria-current={activeKey === key ? "true" : undefined} className={`w-full text-left ${activeKey === key ? "cv-primary" : ""}`}>
-                <span className="block truncate">{local(item.names, locale, "", key)}</span>
-                <span className="block truncate text-[11px] font-mono text-text-faint">{key}</span>
-              </button>
-            ))}
-            {visibleEntries.length === 0 && <p className="px-2 py-4 text-xs text-text-muted">{t("catalog.definitionEmpty")}</p>}
-          </div>
+    <div className={section ? "grid min-w-0 gap-3 md:grid-cols-[minmax(12rem,23%)_minmax(0,1fr)]" : "min-w-0 space-y-2"}>
+      <aside className={section ? "min-w-0 self-start space-y-2 md:sticky md:top-40" : "space-y-2"}>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs text-text-muted">{t("catalog.definitionCount", { count: visibleEntries.length })}</span>
+          <Button size="small" icon={<Plus size={14} />} onClick={() => setAdding(!adding)} aria-expanded={adding}>
+            {t("catalog.add")}
+          </Button>
         </div>
-        {activeItem && (
-          <section key={activeKey} className="min-w-0 space-y-4 rounded-xl border border-line-subtle bg-surfaceSubtle p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle pb-3">
-              <h2 className="text-sm font-semibold text-text-strong">{local(activeItem.names, locale, "", activeKey)} <span className="font-mono text-xs text-text-faint">({activeKey})</span></h2>
-              <button type="button" onClick={() => {
-                const next = { ...value };
-                delete next[activeKey];
-                onChange(next);
-                setSelectedKey("");
-              }}>{t("catalog.removeDefinition")}</button>
-            </div>
-            {render(activeItem, (next) => onChange({ ...value, [activeKey]: next }), activeKey)}
-          </section>
-        )}
-      </div>
+        {adding && <div className="space-y-1 rounded-control border border-line bg-surfaceSubtle p-2">
+          <label className="block text-xs text-text-muted">{t("catalog.code")}
+            <Input autoFocus value={code} status={code && !valid ? "error" : undefined} onChange={(e) => setCode(e.target.value)}
+              onPressEnter={(event) => { if (!event.nativeEvent.isComposing) add(); }} />
+          </label>
+          {Object.hasOwn(value, code) && <p className="text-xs text-danger-soft">{t("definitions.desk.duplicate")}</p>}
+          <div className="flex gap-1">
+            <Button size="small" type="primary" disabled={!valid} onClick={add}>{t("catalog.add")}</Button>
+            <Button size="small" type="text" onClick={() => { setAdding(false); setCode(""); }}>{t("common.cancel")}</Button>
+          </div>
+        </div>}
+        <Input allowClear prefix={<Search size={14} aria-hidden />} aria-label={t("definitions.desk.search")}
+          value={view.search} onChange={(e) => updateView({ search: e.target.value, selected: "" })}
+          placeholder={t("catalog.definitionSearch")} />
+        <div className={section ? "max-h-44 overflow-y-auto md:max-h-[calc(100dvh-19rem)]" : "max-h-32 overflow-y-auto"}>
+          {visibleEntries.map(([key, item]) => (
+            <button key={key} type="button" onClick={() => updateView({ selected: key })} aria-current={activeKey === key ? "true" : undefined}
+              className={`mf-focus flex w-full cursor-pointer items-center gap-2 border-l-2 px-2 py-1.5 text-left text-[13px] ${activeKey === key
+                ? "border-primary bg-primary/10 text-primary" : "border-transparent text-text-body hover:bg-surfaceHover"}`}>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium">{label(key, item)}</span>
+                <span className="block truncate font-mono text-[11px] text-text-muted">{key}</span>
+              </span>
+              {item.enabled === false && <EyeOff size={13} aria-label={t("definitions.desk.disabled")} />}
+              {changes.has(key) && <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-label={t("editor.unsaved")} />}
+            </button>
+          ))}
+          {!visibleEntries.length && <p className="p-3 text-sm text-text-muted">{t("catalog.definitionEmpty")}</p>}
+        </div>
+      </aside>
+      {activeItem && (
+        <section key={activeKey} className={section ? "min-w-0 space-y-3 border-line md:border-l md:pl-4" : "min-w-0 space-y-2"}>
+          <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle pb-2">
+            <h2 className="min-w-0 break-all text-sm font-semibold text-text-strong">
+              {label(activeKey, activeItem)} <span className="font-mono text-xs font-normal text-text-muted">{activeKey}</span>
+            </h2>
+            <Popconfirm title={label(activeKey, activeItem)} description={t("catalog.removeDefinition")} okText={t("catalog.remove")}
+              cancelText={t("common.cancel")} onConfirm={remove}>
+              <Button type="text" danger size="small" icon={<Trash2 size={14} />}>{t("catalog.remove")}</Button>
+            </Popconfirm>
+          </header>
+          {context?.(activeItem, activeKey)}
+          <div className="cv-form min-w-0">
+            {render(activeItem, (next) => {
+              if (view.selected !== activeKey) updateView({ selected: activeKey });
+              onChange({ ...value, [activeKey]: next });
+            }, activeKey)}
+          </div>
+        </section>
+      )}
     </div>
   );
 }
@@ -380,47 +434,126 @@ function FieldDefinition({
     </>
   );
 }
+type DefinitionImpact = {
+  issues: string[];
+  dangling_references?: { id: string; field?: string; relation_type?: string; value: string }[];
+};
+const emptyView = { selected: "", search: "" };
+type Views = Partial<Record<DefinitionSection, typeof emptyView>>;
+
+// 放到管理菜单的 TabPanel 外，切换分区保留草稿；由帐号 key 隔离，离开管理台后不落盘。
+function useDraftState() {
+  const [draft, setDraft] = useState<{ original: Definitions; document: Definitions; etag: string }>();
+  const [impact, setImpact] = useState<DefinitionImpact>();
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState<"preview" | "save" | "refresh" | null>(null);
+  const [tab, setTab] = useState<DefinitionSection>("fields");
+  const [views, setViews] = useState<Views>({});
+  const [saved, setSaved] = useState(false);
+  const changes = useMemo(() => draft ? definitionChanges(draft.original, draft.document) : [], [draft]);
+  const dirty = changes.length > 0 || !!note;
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+  return { draft, setDraft, impact, setImpact, error, setError, note, setNote, busy, setBusy,
+    tab, setTab, views, setViews, saved, setSaved, changes, dirty };
+}
+
+const DraftContext = createContext<ReturnType<typeof useDraftState> | null>(null);
+export function DefinitionDraftProvider({ children }: { children: React.ReactNode }) {
+  const state = useDraftState();
+  return <DraftContext.Provider value={state}>{children}</DraftContext.Provider>;
+}
+
+function useDefinitionDraft() {
+  const state = useContext(DraftContext);
+  if (!state) throw new Error("DefinitionDraftProvider");
+  return state;
+}
+
 export function DefinitionsEditor() {
   const { t, tr, locale } = useI18n();
   const { modules } = useCatalog();
   const { user } = useAuth();
-  // capabilities 缺少模块列表时显示空状态。
   const moduleList = Array.isArray(modules) ? modules : [];
-  // 定义文档与并发校验标记来自同一份缓存。
-  const { definitions: published, kinds: serverKinds, relationshipRules, etag } = useDefinitions();
-  const [d, setD] = useState<Definitions>();
-  const [base, setBase] = useState("");
-  const [issues, setIssues] = useState<string[]>();
-  const [error, setError] = useState("");
-  const [note, setNote] = useState("");
-  const [tab, setTab] = useState<keyof Definitions | "schemes">("fields");
-  useEffect(() => {
-    if (published && etag !== null && !d) {
-      setD(structuredClone(asEditableDefinitions(published)));
-      setBase(etag);
-    }
-  }, [published, etag, d]);
-  // 权限码判定统一走 can()；未授予权限的令牌不按角色补权。
+  const { definitions: published, kinds: serverKinds, relationshipRules, etag, loading } = useDefinitions();
+  const { draft, setDraft, tab, setTab, note, setNote, changes, saved, setSaved, error, setError,
+    busy, setBusy, impact, setImpact, setViews, dirty } = useDefinitionDraft();
+  const [review, setReview] = useState(false);
+  const [ruleSearch, setRuleSearch] = useState("");
+  const toolbar = useRef<HTMLDivElement>(null);
   const manageDefinitions = can(user, CATALOG_DEFINITIONS_MANAGE);
-  if (!manageDefinitions) return <p>{t("catalog.adminRequired")}</p>;
-  if (!d) return <p>{t("catalog.loading")}</p>;
-  const change = (next: Definitions) => {
-    setD(next);
-    setIssues(undefined);
-  };
-  // 保存后刷新所有定义消费方，并从同一响应获取新的 etag。
-  const reloadPublished = async () => {
-    const current = await refreshDefinitions();
-    const currentETag = getDefinitionETag();
-    if (!current || currentETag === null) {
-      // 保存已经落库成功，只是本地刷新没拿到：如实说明刷新失败。
-      throw new Error("definition_refresh_failed");
+  useEffect(() => {
+    // 仅首次进入或无改动时同步新版本。保留草稿最初的 ETag，避免后台刷新绕过并发校验。
+    if (manageDefinitions && published && etag && !busy && !dirty && !(saved && error) && draft?.etag !== etag) {
+      const original = structuredClone(asEditableDefinitions(published));
+      setDraft({ original, document: original, etag });
+      setImpact(undefined);
+      setSaved(false);
     }
-    setD(structuredClone(asEditableDefinitions(current)));
-    setBase(currentETag);
-    setIssues(undefined);
+  }, [manageDefinitions, published, etag, busy, dirty, saved, error, draft?.etag, setDraft, setImpact, setSaved]);
+  if (!manageDefinitions) return <p>{t("catalog.adminRequired")}</p>;
+  if (!draft) return loading || published && etag ? <p>{t("catalog.loading")}</p> :
+    <div className="flex items-center gap-2 text-sm">
+      {t("catalog.connectionError")}<Button onClick={() => void refreshDefinitions()}>{t("common.retry")}</Button>
+    </div>;
+  const d = draft.document;
+  const change = (next: Definitions) => {
+    if (busy) return;
+    setDraft({ ...draft, document: next });
+    setImpact(undefined);
+    setSaved(false);
     setError("");
   };
+  const locate = (section: DefinitionSection, code: string) => {
+    setTab(section);
+    setViews((all) => ({ ...all, [section]: { search: "", selected: code } }));
+    setReview(false);
+    toolbar.current?.scrollIntoView({ block: "start" });
+  };
+  const run = async (action: "preview" | "save" | "refresh") => {
+    if (busy) return;
+    setBusy(action);
+    setError("");
+    try {
+      if (action === "preview") {
+        setImpact(undefined);
+        setImpact(await api<DefinitionImpact>("/admin/catalog-definitions/impact", "POST", { document: d }));
+        return;
+      }
+      if (action === "save") {
+        const result = await api<{ document: Definitions; etag: string }>("/admin/catalog-definitions", "PUT", {
+          document: d, expected_etag: draft.etag, edit_note: note, sources: [],
+        });
+        // 落库和刷新是两步。即使刷新失败也不能再次使用旧 ETag 提交同一份文档。
+        setDraft({ original: result.document, document: result.document, etag: result.etag });
+        setNote("");
+        setImpact(undefined);
+        setSaved(true);
+      }
+      const current = await refreshDefinitions();
+      const currentETag = getDefinitionETag();
+      if (!current || !currentETag) {
+        setError(t(action === "save" ? "definitions.desk.refreshFailed" : "catalog.connectionError"));
+        return;
+      }
+      const original = asEditableDefinitions(current);
+      setDraft({ original, document: original, etag: currentETag });
+      setNote("");
+      setImpact(undefined);
+      setSaved(action === "save");
+      setReview(false);
+    } catch (err) {
+      setError(localizeCatalogError((err as Error).message, t));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const outdated = !!etag && draft.etag !== etag;
   const names = (items: Record<string, { names: Names }>) =>
     Object.fromEntries(
       Object.entries(items).map(([k, v]) => [k, local(v.names, locale, "", k)]),
@@ -432,35 +565,67 @@ export function DefinitionsEditor() {
       getKindName(serverKinds, k, locale, tr(`catalog.kind.${k}`, k)),
     ]),
   );
+  const fixedRules = relationshipRules.filter((r) => r.read_only);
+  const kindList = (keys: string[]) => keys.map((kind) => kindNames[kind] ?? kind).join(" · ");
+  const changeCount = t("definitions.desk.changes", { count: changes.length });
+  const reload = <Button size="small" loading={busy === "refresh"} disabled={!!busy} icon={<RefreshCw size={14} />}
+    onClick={dirty ? undefined : () => void run("refresh")}>
+    {t("common.refresh")}
+  </Button>;
+  const refresh = dirty ? (
+    <Popconfirm title={t("definitions.desk.discard")} onConfirm={() => run("refresh")}
+      okText={t("common.refresh")} cancelText={t("common.cancel")}>{reload}</Popconfirm>
+  ) : reload;
   return (
-    <div className="cv-form">
-      <div className="cv-heading"><h1>{t("catalog.configure")}</h1></div>
-      <ErrorMessage error={error} />
-      <details className="rounded-xl border border-line-subtle bg-surfaceSubtle p-3">
-        <summary className="cursor-pointer text-sm font-medium text-text-body">{t("catalog.modules")}</summary>
-        <div className="mt-3 flex flex-wrap gap-2">
-          {moduleList.map((m) => (
-            <span className="rounded-lg border border-line px-2.5 py-1.5 text-xs text-text-muted" key={m.id}>
-              {t(`catalog.module.${m.id}`)} {!m.enabled && t("catalog.unavailable")}
-            </span>
-          ))}
+    <div className="min-w-0 space-y-3">
+      <div ref={toolbar} className="sticky top-[5.5rem] z-10 scroll-mt-[5.5rem] border-b border-line bg-background py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-base font-semibold text-text-strong">{t("admin.tab.definitions")}</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            {saved && !error && <span role="status" className="text-xs text-success-soft">{t("definitions.desk.saved")}</span>}
+            {refresh}
+            <Button size="small" icon={<ListChecks size={15} />} onClick={() => { setReview(true); void run("preview"); }} disabled={!!busy}>
+              {t("catalog.impact")}
+            </Button>
+            <Button size="small" type={changes.length ? "primary" : "default"} icon={<Save size={14} />}
+              onClick={() => setReview(true)}>{changes.length ? changeCount : t("definitions.desk.review")}</Button>
+          </div>
         </div>
-      </details>
-      <nav className="cv-tabs flex flex-wrap gap-2 rounded-xl border border-line-subtle bg-surfaceSubtle p-2" aria-label={t("catalog.configure")}>
-        {(
-          ["fields", "vocabularies", "relations", "structure", "templates", "schemes"] as const
-        ).map((k) => (
-          <button
-            key={k}
-            className={tab === k ? "cv-primary" : ""}
-            onClick={() => setTab(k)}
-          >
-            {t(`catalog.${k}`)}
-          </button>
-        ))}
-      </nav>
+        <nav aria-label={t("catalog.configure")} className="mt-2 flex gap-1 overflow-x-auto">
+          {definitionSections.map((key) => (
+            <button type="button" key={key} aria-current={tab === key ? "page" : undefined} onClick={() => setTab(key)}
+              className={`mf-focus flex shrink-0 cursor-pointer items-center gap-2 rounded-control px-2 text-[13px] ${tab === key
+                ? "bg-primary/10 font-semibold text-primary" : "text-text-body hover:bg-surfaceHover"}`}>
+              {t(`catalog.${key}`)}
+              <span className="font-mono text-[11px] text-text-muted">{Object.keys(d[key] || {}).length}</span>
+              {changes.some((c) => c.section === key) && <span className="size-1.5 rounded-full bg-primary" aria-label={t("editor.unsaved")} />}
+            </button>
+          ))}
+        </nav>
+      </div>
+      {outdated && !busy && <Alert type="warning" showIcon title={t("definitions.desk.stale")} />}
+      {!review && <ErrorMessage error={error} />}
+      <div inert={!!busy} className="min-w-0 space-y-3">
       {tab === "fields" && (
         <Dictionary
+          section="fields"
+          context={(field, code) => {
+            const related = fieldRelations(d.relations, code);
+            const vocab = field.vocabulary;
+            return <div className="space-y-1 text-xs text-text-muted">
+              <div className="flex flex-wrap items-center gap-2">
+                <span>{t(`catalog.fieldTypeNames.${field.type}`)}</span>
+                {!!field.applicable_kinds?.length && <span>{kindList(field.applicable_kinds)}</span>}
+                {vocab && d.vocabularies[vocab] && <button type="button" className="mf-focus cursor-pointer text-primary hover:underline"
+                  onClick={() => locate("vocabularies", vocab)}>{local(d.vocabularies[vocab].names, locale, "", vocab)} ↗</button>}
+              </div>
+              {!!related.length && <div className="flex flex-wrap items-center gap-x-2">
+                <span>{t("definitions.desk.usedBy")}</span>
+                {related.map(([key, rule]) => <button type="button" key={key} className="mf-focus cursor-pointer text-primary hover:underline"
+                  onClick={() => locate("relations", key)}>{local(rule.names, locale, "", key)}</button>)}
+              </div>}
+            </div>;
+          }}
           value={d.fields}
           onChange={(fields) => change({ ...d, fields })}
           create={newField}
@@ -471,6 +636,7 @@ export function DefinitionsEditor() {
       )}
       {tab === "vocabularies" && (
         <Dictionary
+          section="vocabularies"
           value={d.vocabularies}
           onChange={(vocabularies) => change({ ...d, vocabularies })}
           create={() => ({ names: {}, terms: {} })}
@@ -480,7 +646,7 @@ export function DefinitionsEditor() {
                 value={v.names}
                 onChange={(names) => set({ ...v, names })}
               />
-              <Dictionary
+              <Dictionary<Definitions["vocabularies"][string]["terms"][string]>
                 value={v.terms}
                 onChange={(terms) => set({ ...v, terms })}
                 create={() => ({ names: {}, enabled: true, is_bonus: false })}
@@ -519,29 +685,43 @@ export function DefinitionsEditor() {
       )}
       {tab === "relations" && (
         <>
-        <section className="rounded-md border border-line p-4 space-y-2">
-          <h3 className="font-semibold">{t("catalog.structuralRules")}</h3>
-          <p className="text-sm text-text-faint">{t("catalog.structuralRulesHint")}</p>
-          <ul className="grid gap-2 md:grid-cols-2">
-            {relationshipRules.filter((rule) => rule.read_only).map((rule) => (
-              <li key={rule.code} className="rounded border border-line-subtle px-3 py-2 text-sm">
-                <strong>{local(rule.names, locale, "", rule.code)}</strong>
-                <span className="ml-2 text-text-faint">{t(`catalog.relationshipClass.${rule.class}`)}</span>
-                <div className="text-xs text-text-faint">
-                  {rule.source_kinds.map((kind) => getKindName(serverKinds, kind, locale, kind)).join(", ")}
-                  {" → "}
-                  {rule.target_kinds.map((kind) => getKindName(serverKinds, kind, locale, kind)).join(", ")}
-                </div>
-                <div className="text-xs text-text-faint">
-                  {t("catalog.ruleParentLimit")}: {rule.max_incoming || t("catalog.ruleUnbounded")}
-                  {rule.scope && <> · {t("catalog.ruleScope")}: {getKindName(serverKinds, rule.scope, locale, rule.scope)}</>}
+        <details className="space-y-2 rounded-control border border-line-subtle bg-surface px-3 py-2">
+          <summary className="cursor-pointer text-sm font-semibold">{t("catalog.structuralRules")} ({fixedRules.length})</summary>
+          <p className="text-xs text-text-muted">{t("catalog.structuralRulesHint")}</p>
+          <Input allowClear value={ruleSearch} onChange={(event) => setRuleSearch(event.target.value)} prefix={<Search size={14} aria-hidden />}
+            placeholder={t("catalog.definitionSearch")} aria-label={t("catalog.structuralRules")} />
+          <ul className="max-h-72 divide-y divide-line-subtle overflow-y-auto">
+            {fixedRules.filter((rule) => matchesDefinition(rule.code, rule, ruleSearch)).map((rule) => (
+              <li key={rule.code} className="grid items-center gap-1 py-2 text-xs sm:grid-cols-3">
+                <span className="min-w-0 break-all">
+                  <strong>{local(rule.names, locale, "", rule.code)}</strong> · {rule.class === "reference"
+                    ? t("catalog.entityReference") : t(`catalog.relationshipClass.${rule.class}`)}
+                  <code className="block text-text-muted">{rule.code}</code>
+                </span>
+                <span>{kindList(rule.source_kinds)} → {kindList(rule.target_kinds)}</span>
+                <span className="text-text-muted">
+                  {t("catalog.ruleParentLimit")} {rule.max_incoming || t("catalog.ruleUnbounded")}
+                  {rule.scope && <> · {t("catalog.ruleScope")} {getKindName(serverKinds, rule.scope, locale, rule.scope)}</>}
                   {rule.ordered && <> · {t("catalog.ruleOrdered")}</>}
-                </div>
+                </span>
               </li>
             ))}
           </ul>
-        </section>
+        </details>
         <Dictionary
+          section="relations"
+          context={(relation) => (
+            <div className="space-y-1 text-xs text-text-muted">
+              <div className="flex flex-wrap items-center gap-2">
+                <span>{kindList(relation.source_kinds)}</span><ArrowRight size={14} aria-hidden /><span>{kindList(relation.target_kinds)}</span>
+              </div>
+              {!!relation.fields?.length && <div className="flex flex-wrap items-center gap-x-2">
+                <span>{t("catalog.fields")}</span>
+                {relation.fields.map((code) => <button key={code} type="button" className="mf-focus cursor-pointer text-primary hover:underline"
+                  disabled={!d.fields[code]} onClick={() => locate("fields", code)}>{local(d.fields[code]?.names, locale, "", code)}</button>)}
+              </div>}
+            </div>
+          )}
           value={d.relations}
           onChange={(relations) => change({ ...d, relations })}
           create={() => ({
@@ -683,7 +863,7 @@ export function DefinitionsEditor() {
         </>
       )}
       {tab === "structure" && (
-        <div className="space-y-4">
+        <div className="cv-form">
           <p className="cv-hint">{t("catalog.structuralRulesHint")}</p>
           {Object.entries(d.structure || {}).map(([kind, rule]) => {
             const update = (next: typeof rule) => change({
@@ -733,6 +913,7 @@ export function DefinitionsEditor() {
       )}
       {tab === "templates" && (
         <Dictionary
+          section="templates"
           value={d.templates}
           onChange={(templates) => change({ ...d, templates })}
           create={() => ({
@@ -865,6 +1046,7 @@ export function DefinitionsEditor() {
       )}
       {tab === "schemes" && (
         <Dictionary
+          section="schemes"
           value={d.schemes || {}}
           onChange={(schemes) => change({ ...d, schemes })}
           create={() => ({
@@ -954,42 +1136,56 @@ export function DefinitionsEditor() {
           }}
         />
       )}
-      <ChangeNote note={note} setNote={setNote} />
-      <div className="cv-row">
-        <button onClick={async () => {
-          try {
-            const result = await api<{ issues: string[] }>("/admin/catalog-definitions/impact", "POST", { document: d });
-            setIssues(result.issues);
-            setError("");
-          } catch (err) {
-            setError((err as Error).message);
-          }
-        }}>{t("catalog.impact")}</button>
-        <button className="cv-primary" onClick={async () => {
-          try {
-            await api("/admin/catalog-definitions", "PUT", {
-              document: d, expected_etag: base, edit_note: note, sources: [],
-            });
-            await reloadPublished();
-          } catch (err) {
-            setError(localizeCatalogError((err as Error).message, t));
-          }
-        }}>{t("catalog.save")}</button>
       </div>
-      {issues && (
-        <section>
-          <h2>{t("catalog.impact")}</h2>
-          {issues.length ? (
-            <ul>
-              {issues.map((x) => (
-                <li key={x}>{x}</li>
-              ))}
+      <details className="border-t border-line-subtle py-2">
+        <summary className="cursor-pointer text-sm text-text-muted">{t("catalog.modules")} ({moduleList.length})</summary>
+        <div className="mt-2 flex flex-wrap gap-3">
+          {moduleList.map((m) => <span className="text-xs text-text-body" key={m.id}>
+            {t(`catalog.module.${m.id}`)} {!m.enabled && t("catalog.unavailable")}
+          </span>)}
+        </div>
+      </details>
+      <Drawer title={t("definitions.desk.review")} open={review} onClose={() => setReview(false)}
+        size="min(32rem, 100vw)" destroyOnHidden
+        footer={<div className="flex flex-wrap justify-end gap-2">
+          <Button onClick={() => setReview(false)}>{t("common.back")}</Button>
+          <Button loading={busy === "preview"} disabled={!!busy} onClick={() => run("preview")}>{t("catalog.impact")}</Button>
+          <Button type="primary" loading={busy === "save"} disabled={!!busy || !changes.length || outdated}
+            onClick={() => run("save")}>{t("definitions.desk.publish")}</Button>
+        </div>}>
+        <div className="space-y-4">
+          <p className="text-sm text-text-muted">{t("definitions.desk.scope")}</p>
+          {outdated && !busy && <Alert type="warning" showIcon title={t("definitions.desk.stale")} />}
+          <ErrorMessage error={error} />
+          <h2 className="font-semibold text-text-strong">{changeCount}</h2>
+          <ul className="max-h-[35dvh] divide-y divide-line-subtle overflow-y-auto">
+            {changes.map(({ code, section, action }) => (
+              <li key={section + "/" + code} className="flex items-center gap-2 py-2">
+                <span className={action === "deleted" ? "text-danger-soft" : "text-text-muted"}>{t(`collaboration.${action}`)}</span>
+                <span className="text-text-muted">{t(`catalog.${section}`)}</span>
+                {action === "deleted" || section === "structure"
+                  ? <code className="min-w-0 break-all">{code}</code>
+                  : <button type="button" className="mf-focus min-w-0 cursor-pointer break-all text-left font-mono text-primary hover:underline"
+                      onClick={() => locate(section, code)}>{code}</button>}
+              </li>
+            ))}
+          </ul>
+          <label className="block text-sm text-text-body">{t("catalog.editNote")}
+            <Input.TextArea value={note} disabled={!!busy} onChange={(event) => setNote(event.target.value)} rows={3} />
+          </label>
+          {impact && (impact.issues.length ? <Alert type="error" showIcon title={t("catalog.impact")}
+            description={<ul className="max-h-60 overflow-auto break-words">{impact.issues.map((x, i) => <li key={i}>{x}</li>)}</ul>} /> :
+            <Alert type="success" showIcon title={t("catalog.noIssues")} />)}
+          {!!impact?.dangling_references?.length && <details className="text-sm text-warn-soft">
+            <summary className="cursor-pointer">{t("definitions.desk.dangling", { count: impact.dangling_references.length })}</summary>
+            <ul className="max-h-56 divide-y divide-line-subtle overflow-y-auto text-xs text-text-body">
+              {impact.dangling_references.map((item, i) => <li key={i} className="break-all py-1">
+                {item.id} · {item.field || item.relation_type} → {item.value}
+              </li>)}
             </ul>
-          ) : (
-            <p>{t("catalog.noIssues")}</p>
-          )}
-        </section>
-      )}
+          </details>}
+        </div>
+      </Drawer>
     </div>
   );
 }

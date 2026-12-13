@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, RefreshCw, Shield } from "lucide-react";
+import { ArrowLeft, RefreshCw, Shield, Users, Database, MessagesSquare, HardDrive } from "lucide-react";
+import { WorkbenchProvider } from "@/components/workbench/WorkbenchProvider";
 import { useAuth } from "@/lib/authContext";
 import { useI18n } from "@/i18n/I18nProvider";
 import { useTheme } from "@/lib/themeContext";
@@ -19,6 +20,7 @@ import {
 import { CatalogWorkbench } from "./CatalogWorkbench";
 
 type Health = "checking" | "online" | "offline";
+const workspaceIcons = { catalog: Database, account: Users, community: MessagesSquare, storage: HardDrive };
 
 export default function AdminPage() {
   const { user, loading } = useAuth();
@@ -95,7 +97,7 @@ export default function AdminPage() {
     <Link href="/home" className="text-sm text-primary">{t("admin.console.backToSite")}</Link>
   </div>;
 
-  return <div data-mf-admin className="min-h-screen bg-background text-text-strong">
+  return <WorkbenchProvider><div data-mf-admin className="min-h-screen bg-background text-text-strong">
     <header className="sticky top-0 z-30 border-b border-line bg-surface/95 backdrop-blur">
       <PageContainer width="workspace" className="flex h-12 items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
@@ -112,9 +114,13 @@ export default function AdminPage() {
       </PageContainer>
       <PageContainer width="workspace">
         <nav aria-label={t("admin.workspace.switch")} className="flex h-10 gap-1 overflow-x-auto">
-          {permitted.map((workspace) => <button key={workspace} type="button" aria-current={active === workspace ? "page" : undefined} onClick={() => selectWorkspace(workspace)} className={`shrink-0 whitespace-nowrap border-b-2 px-3 text-sm transition-colors ${active === workspace ? "border-primary font-semibold text-primary" : "border-transparent text-text-muted hover:text-text-strong"}`}>
-            {t(WORKSPACE_LABELS[workspace])}
-          </button>)}
+          {permitted.map((workspace) => {
+            const Icon = workspaceIcons[workspace];
+            return <button key={workspace} type="button" aria-current={active === workspace ? "page" : undefined} onClick={() => selectWorkspace(workspace)}
+              className={`mf-focus inline-flex items-center gap-2 shrink-0 whitespace-nowrap border-b-2 px-3 text-sm transition-colors ${active === workspace ? "border-primary font-semibold text-primary bg-primary/5" : "border-transparent text-text-muted hover:text-text-strong hover:bg-surfaceHover"}`}>
+              <Icon className="size-4" aria-hidden />{t(WORKSPACE_LABELS[workspace])}
+            </button>;
+          })}
         </nav>
       </PageContainer>
     </header>
@@ -131,7 +137,7 @@ export default function AdminPage() {
         </div>
       </PageContainer>}
     </div>)}
-  </div>;
+  </div></WorkbenchProvider>;
 }
 
 function ServiceWorkspaceFrame({ workspace, active, href, onNavigate }: {

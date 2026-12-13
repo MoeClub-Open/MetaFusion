@@ -3,7 +3,7 @@
 import { useState, useMemo } from "react";
 import { api, Entity } from "./api";
 import { useAuth } from "@/lib/authContext";
-import { EntityEditor } from "./EntityEditor";
+import dynamic from "next/dynamic";
 import { canEditRevision, prepareRevisionRestore } from "./revisionData";
 import { RevisionDiffInspector } from "./RevisionDiffInspector";
 import { RevisionSnapshotView } from "./RevisionSnapshotView";
@@ -26,6 +26,9 @@ import {
   Clock,
   Eye,
 } from "lucide-react";
+
+// 仅在实际恢复版本时加载编辑工作台。
+const EntityEditor = dynamic(() => import("./EntityEditor").then((module) => module.EntityEditor));
 
 export interface RevisionItem {
   id?: number | string;

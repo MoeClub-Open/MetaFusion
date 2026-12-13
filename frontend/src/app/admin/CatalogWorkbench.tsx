@@ -1,18 +1,19 @@
 "use client";
 
-import { searchInputLimitProps } from "@/lib/searchQuery";
+import { EntityBrowser } from "./EntityBrowser";
+import { DEFAULT_QUERY } from "./entityInventory";
+import { RelationshipExplorer } from "@/components/workbench/RelationshipBrowser";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import { useAuth } from "@/lib/authContext";
 import { useI18n } from "@/i18n/I18nProvider";
 import { PullRequestQueue } from "@/components/catalog/PullRequestReview";
 import { AssistantAdmin } from "@/components/assistant/AssistantAdmin";
 import { CuratorAdmin } from "@/components/curator/CuratorAdmin";
 import { PublicSourcesAdmin } from "@/components/admin/PublicSourcesAdmin";
-import { DefinitionsEditor } from "@/components/catalog/DefinitionsEditor";
+import { DefinitionsEditor, DefinitionDraftProvider } from "@/components/catalog/DefinitionsEditor";
 import { ChangeNote } from "@/components/catalog/Fields";
-import type { Entity, Source } from "@/components/catalog/api";
-import { useDefinitions, getKindName, resolveKindOptions } from "@/lib/definitions";
+import type { Source } from "@/components/catalog/api";
+import { useDefinitions, getKindName } from "@/lib/definitions";
 import { PageContainer } from "@/components/ui/PageShell";
 import { Select } from "@/components/ui/Select";
 import { TabPanel } from "@/components/ui/TabPanel";
@@ -31,10 +32,10 @@ import {
   CheckSquare,
   GitMerge,
   Cpu,
-  RefreshCw,
+  Network,
   Layers,
-  Search,
-  Plus,
+  PanelLeftClose,
+  PanelLeftOpen,
   ArrowUpRight,
   Globe,
   Gauge,
@@ -50,6 +51,7 @@ const NAV_GROUPS: { labelKey: string; tabs: { id: AdminTab; labelKey: string; ic
     { id: "overview", labelKey: "admin.tab.overview", icon: LayoutDashboard },
     { id: "reviews", labelKey: "collaboration.pullRequests", icon: CheckSquare },
     { id: "entities", labelKey: "admin.nav.entities", icon: Layers },
+    { id: "relations", labelKey: "deskLinks.title", icon: Network },
     { id: "merge", labelKey: "admin.tab.merge", icon: GitMerge },
   ] },
   { labelKey: "admin.nav.catalogConfig", tabs: [
@@ -65,13 +67,6 @@ const NAV_GROUPS: { labelKey: string; tabs: { id: AdminTab; labelKey: string; ic
     { id: "exchange", labelKey: "admin.tab.exchange", icon: ArrowUpRight },
   ] },
 ];
-const PAGE_SIZE = 50;
-type AdminEntity = Entity & { id: string };
-
-// 聚合计数的取值口径：只接受有限数字。字段缺失（端点没有这个键）、类型不对、
-// 整个响应拿不到，都返回 null，调用方据此保留占位符——"取不到"与"真的是 0"必须分开。
-const countOrNull = (v: unknown): number | null =>
-  typeof v === "number" && Number.isFinite(v) ? v : null;
 
 export function CatalogWorkbench({ active }: { active: boolean }) {
   const { user } = useAuth();
@@ -82,7 +77,8 @@ export function CatalogWorkbench({ active }: { active: boolean }) {
   // 层级名与可选项：服务端 definitions.kinds 优先，服务端未给时退回内置骨架清单，
   // 字典只作名称兜底（缺键退原始码）。
   const kindLabel = (code: string) => getKindName(kinds, code, locale, tr(`catalog.kind.${code}`, code));
-  const kindOptions = resolveKindOptions(kinds);
+  const [compactNav, setCompactNav] = useState(false);
+  const [query, setQuery] = useState(DEFAULT_QUERY);
 
   const [activeTab, setActiveTab] = useState<AdminTab>("overview");
   const visibleGroups = useMemo(() => NAV_GROUPS.map((group) => ({
@@ -111,20 +107,6 @@ export function CatalogWorkbench({ active }: { active: boolean }) {
       window.removeEventListener("hashchange", syncFromUrl);
     };
   }, [visibleTabsKey, active]);
-  // Entities management state
-  const [entitiesList, setEntitiesList] = useState<AdminEntity[]>([]);
-  const [entitiesListFailed, setEntitiesListFailed] = useState(false);
-  const [entitiesLoading, setEntitiesLoading] = useState(false);
-  const [entitiesQ, setEntitiesQ] = useState("");
-  const [entitiesSearch, setEntitiesSearch] = useState("");
-  const [entitiesKind, setEntitiesKind] = useState("all");
-  const [entitiesState, setEntitiesState] = useState("all");
-  const [entitiesPage, setEntitiesPage] = useState(1);
-  const [entitiesTotal, setEntitiesTotal] = useState<number | null>(null);
-  const [entitiesHasMore, setEntitiesHasMore] = useState(false);
-  const [expandedEntity, setExpandedEntity] = useState<string | null>(null);
-  const entitiesRequest = useRef(0);
-
   // Merge form states
   const [mergeSource, setMergeSource] = useState("");
   const [mergeTarget, setMergeTarget] = useState("");
@@ -135,47 +117,6 @@ export function CatalogWorkbench({ active }: { active: boolean }) {
   const [merging, setMerging] = useState(false);
   const mergeBusy = useRef(false);
   const [mergePreview, setMergePreview] = useState<{source: Record<string, any>; target: Record<string, any>; note: string; sources: Source[]} | null>(null);
-  const loadEntities = (page = entitiesPage) => {
-    const request = ++entitiesRequest.current;
-    setEntitiesLoading(true);
-    const params = new URLSearchParams();
-    if (entitiesKind !== "all") params.set("kind", entitiesKind);
-    if (entitiesSearch) params.set("q", entitiesSearch);
-    if (entitiesState !== "all") params.set("state", entitiesState);
-    params.set("limit", String(PAGE_SIZE));
-    params.set("offset", String((page - 1) * PAGE_SIZE));
-
-    setEntitiesListFailed(false);
-    fetchApi<{ items: AdminEntity[]; total: number; has_more: boolean }>(`/admin/catalog-entities?${params.toString()}`)
-      .then((d) => {
-        if (request !== entitiesRequest.current) return;
-        if (!Array.isArray(d.items) || countOrNull(d.total) === null || typeof d.has_more !== "boolean") throw new Error("invalid_response");
-        setEntitiesList(d.items);
-        setEntitiesTotal(countOrNull(d.total));
-        setEntitiesHasMore(d.has_more);
-        setExpandedEntity(null);
-      })
-      .catch(() => {
-        if (request !== entitiesRequest.current) return;
-        setEntitiesList([]);
-        setEntitiesTotal(null);
-        setEntitiesHasMore(false);
-        setEntitiesListFailed(true);
-      })
-      .finally(() => { if (request === entitiesRequest.current) setEntitiesLoading(false); });
-  };
-
-  useEffect(() => {
-    if (currentTab === "entities" && mayManageLifecycle) {
-      loadEntities();
-    }
-    return () => { entitiesRequest.current += 1; };
-  }, [currentTab, entitiesKind, entitiesState, entitiesSearch, entitiesPage, mayManageLifecycle, user?.id]);
-
-  // 这里刻意没有"启停"动作：运行时模块开关已随子系统拆分退役，
-  // 能力是否可用由部署决定（服务在不在、配置没配置），面板只呈现事实（enabled），
-  // 不提供会必然失败的按钮——要开能力就去部署对应服务。
-
   const handleMergeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const sourceId = mergeSource.trim();
@@ -242,7 +183,7 @@ export function CatalogWorkbench({ active }: { active: boolean }) {
     <div className="flex flex-col bg-background text-text-strong">
       <PageContainer width="workspace" className="py-3 flex-1 flex flex-col lg:flex-row gap-4">
         {/* Left Sidebar */}
-        <aside className="w-full lg:w-[200px] shrink-0 lg:sticky lg:top-24 lg:self-start lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto">
+        <aside className={`w-full shrink-0 lg:sticky lg:top-24 lg:self-start lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto lg:border-r lg:border-line lg:pr-2 ${compactNav ? "lg:w-14" : "lg:w-52"}`}>
           <div className="lg:hidden">
             <label htmlFor="admin-section" className="sr-only">
               {t("admin.nav.section")}
@@ -258,10 +199,16 @@ export function CatalogWorkbench({ active }: { active: boolean }) {
             />
           </div>
           {/* 目录导航避开管理中心顶栏与工作区切换行。 */}
-          <nav aria-label={t("admin.nav.section")} className="hidden lg:block p-1">
+          <nav aria-label={t("admin.nav.section")} className="hidden lg:block space-y-2">
+            <button type="button" aria-label={t("admin.browser.toggleNav")} title={t("admin.browser.toggleNav")}
+              aria-expanded={!compactNav} onClick={() => setCompactNav(!compactNav)}
+              className={`mf-focus flex h-9 w-full items-center rounded-control px-2 text-xs font-medium text-text-muted hover:bg-surfaceHover ${compactNav ? "justify-center" : "justify-between"}`}>
+              {!compactNav && t("admin.nav.section")}
+              {compactNav ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+            </button>
             {visibleGroups.map((group) => (
-              <div key={group.labelKey} className="py-1 first:pt-0 last:pb-0">
-                <div className="px-2 py-1 text-[11px] font-semibold text-text-faint">
+              <div key={group.labelKey} className="space-y-0.5 border-t border-line-subtle pt-2">
+                <div className={compactNav ? "sr-only" : "px-2 py-1 text-xs font-medium text-text-muted"}>
                   {t(group.labelKey)}
                 </div>
                 {group.tabs.map((item) => {
@@ -270,13 +217,14 @@ export function CatalogWorkbench({ active }: { active: boolean }) {
                   return (
                     <button
                       key={item.id}
+                      title={compactNav ? t(item.labelKey) : undefined}
                       type="button"
                       aria-current={active ? "page" : undefined}
                       onClick={() => selectTab(item.id)}
-                      className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-control text-[13px] text-left transition-colors ${active ? "bg-primary/15 text-primary font-semibold" : "text-text-muted hover:text-text-strong hover:bg-surfaceHover"}`}
+                      className={`mf-focus w-full flex min-h-9 items-center gap-2 px-2 py-1.5 rounded-control text-[13px] text-left transition-colors ${compactNav ? "justify-center" : ""} ${active ? "bg-primary/15 text-primary font-semibold" : "text-text-body hover:text-text-strong hover:bg-surfaceHover"}`}
                     >
                       <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      <span className="flex-1">{t(item.labelKey)}</span>
+                      <span className={compactNav ? "sr-only" : "flex-1"}>{t(item.labelKey)}</span>
                     </button>
                   );
                 })}
@@ -288,193 +236,24 @@ export function CatalogWorkbench({ active }: { active: boolean }) {
 
         {/* Right Main Workbench */}
         {/* key 让每次切换页签都重放进入动画；外层统一包裹层保证各页签的首元素落在同一纵向位置 */}
+        <DefinitionDraftProvider key={user?.id}>
         <TabPanel activeKey={currentTab} spacing="none" className="flex-1 min-w-0">
-          <div data-mf-admin-content className="space-y-3 [&>*:first-child]:mt-0">
+          {/* 工作台控件使用统一的紧凑主题，避开旧后台按标签名覆盖尺寸的样式。 */}
+          <div data-mf-admin-content={currentTab === "entities" || currentTab === "relations" ? undefined : ""}
+            className="space-y-3 [&>*:first-child]:mt-0">
           {currentTab === "overview" && <CatalogOverview />}
 
-          {currentTab === "entities" && (
-            <div className="space-y-3">
-              {/* Entities Header & Search */}
-              <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base font-semibold text-text-strong">
-                    {t("admin.entities.title")}
-                  </h2>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => loadEntities()}
-                    aria-label={t("common.refresh")}
-                    className="p-2 rounded-lg bg-surfaceSubtle hover:bg-surfaceHover border border-line text-xs text-text-body transition-colors duration-fast ease-soft cursor-pointer"
-                    title={t("common.refresh")}
-                  >
-                    <RefreshCw className={`w-4 h-4 ${entitiesLoading ? "animate-spin text-primary" : ""}`} />
-                  </button>
-                  <Link
-                    href="/new"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary hover:bg-primary/90 text-xs font-medium text-primary-foreground transition-colors duration-fast ease-soft"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>{t("catalog.newEntity")}</span>
-                  </Link>
-                </div>
-              </div>
-
-
-
-              {/* Filter Row */}
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (entitiesPage === 1 && entitiesSearch === entitiesQ.trim()) loadEntities(1);
-                    else { setEntitiesSearch(entitiesQ.trim()); setEntitiesPage(1); }
-                  }}
-                  className="sm:col-span-6 relative flex items-center"
-                >
-                  <Search className="absolute left-3 w-4 h-4 text-text-faint" />
-                  <input
-                    type="text"
-                    value={entitiesQ}
-                    {...searchInputLimitProps(setEntitiesQ)}
-                    placeholder={t("admin.entities.search")}
-                    className="w-full pl-9 pr-14 py-1.5 rounded-lg bg-surfaceSubtle border border-line text-xs text-text-strong placeholder:text-text-faint focus:border-primary outline-none"
-                  />
-                  <button
-                    type="submit"
-                    className="absolute right-1 px-2.5 py-0.5 rounded bg-primary/20 hover:bg-primary/30 text-primary text-[11px] font-medium transition-colors duration-fast ease-soft"
-                  >
-                    {t("catalog.searchAction")}
-                  </button>
-                </form>
-
-                <div className="sm:col-span-3">
-                  <Select
-                    value={entitiesKind}
-                    onChange={(v) => { setEntitiesKind(v); setEntitiesPage(1); }}
-                    options={[
-                      { value: "all", label: t("catalog.kind.all") },
-                      ...kindOptions.map((k) => ({ value: k, label: kindLabel(k) })),
-                    ]}
-                    aria-label={t("catalog.kindLabel")}
-                  />
-                </div>
-                <div className="sm:col-span-3">
-                  <Select value={entitiesState} onChange={(value) => { setEntitiesState(value); setEntitiesPage(1); }}
-                    aria-label={t("admin.entities.colStatus")}
-                    options={[
-                      { value: "all", label: t("admin.entities.allStates") },
-                      { value: "active", label: t("admin.entities.stateActive") },
-                      { value: "deleted", label: t("catalog.state.deleted") },
-                      { value: "merged", label: t("catalog.state.merged") },
-                    ]} />
-                </div>
-              </div>
-              {/* Table */}
-              {entitiesLoading ? (
-                <div className="py-6 text-center text-xs text-text-faint flex items-center justify-center gap-2">
-                  <RefreshCw className="w-4 h-4 animate-spin text-primary" />
-                  <span>{t("catalog.loading")}</span>
-                </div>
-              ) : entitiesListFailed ? (
-                // 管理员最容易把"取数失败"读成"没有待审条目"：这一格必须说清是失败。
-                <div role="alert" className="p-8 rounded-xl border border-amber-500/30 bg-amber-500/5 text-center text-xs space-y-2">
-                  <p className="text-amber-700 dark:text-warn-soft">{t("catalog.listFailed")}</p>
-                  <button type="button" onClick={() => loadEntities()} className="font-mono text-primary hover:underline cursor-pointer">
-                    {t("catalog.retry")}
-                  </button>
-                </div>
-              ) : entitiesList.length === 0 ? (
-                <div className="p-8 rounded-xl border border-dashed border-line text-center text-xs text-text-faint font-mono">
-                  {t("catalog.emptyTitle")}
-                </div>
-              ) : (
-                <div className="rounded-xl border border-line-subtle overflow-x-auto bg-surface/40">
-                  <table className="w-full min-w-[780px] text-left text-xs border-collapse">
-                    <thead>
-                      <tr className="border-b border-line-subtle bg-surfaceSubtle text-text-muted font-mono">
-                        <th className="py-2.5 px-3 font-medium">{t("admin.entities.colTitle")}</th>
-                        <th className="py-2.5 px-3 font-medium">{t("admin.entities.colKind")}</th>
-                        <th className="py-2.5 px-3 font-medium">{t("admin.entities.colStatus")}</th>
-                        <th className="py-2.5 px-3 font-medium">{t("admin.entities.colVersion")}</th>
-                        <th className="py-2.5 px-3 font-medium text-right">{t("admin.entities.colActions")}</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-line-subtle">
-                      {entitiesList.map((e) => (
-                        <React.Fragment key={e.id}>
-                        <tr key={e.id} className="hover:bg-surfaceSubtle transition-colors duration-fast ease-soft">
-                          <td className="py-2.5 px-3">
-                            <button type="button" onClick={() => setExpandedEntity(expandedEntity === e.id ? null : e.id)} aria-expanded={expandedEntity === e.id}
-                              className="font-semibold text-left text-text-strong hover:text-primary transition-colors duration-fast ease-soft line-clamp-1">{e.title}</button>
-                            <div className="text-[10px] text-text-faint font-mono">ID: {e.id}</div>
-                          </td>
-                          <td className="py-2.5 px-3">
-                            <span className="px-1.5 py-0.5 rounded bg-surfaceSubtle text-[10px] font-mono">
-                              {kindLabel(e.kind)}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-3">
-                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
-                              e.state === "active" ? "bg-emerald-500/20 text-success" :
-
-                              e.state === "deleted" ? "bg-rose-500/20 text-danger" :
-                              e.state === "merged" ? "bg-purple-500/20 text-alt" :
-                              "bg-surfaceSubtle text-text-muted"
-                            }`}>
-                              {e.state === "active" ? t("admin.entities.stateActive") : tr(`catalog.state.${e.state}`, e.state)}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-[11px] text-text-muted">
-                            v{e.version || 1}
-                          </td>
-                          <td className="py-2.5 px-3 text-right">
-                            <div className="flex items-center justify-end gap-1.5">
-                              {e.state === "active" && <Link
-                                href={`/catalog/${e.id}`}
-                                className="px-2 py-1 rounded bg-surfaceSubtle hover:bg-surfaceHover text-text-body hover:text-text-strong text-[11px] transition-colors duration-fast ease-soft"
-                              >
-                                {t("admin.entities.open")}
-                              </Link>}
-                              <button type="button" onClick={() => setExpandedEntity(expandedEntity === e.id ? null : e.id)} aria-expanded={expandedEntity === e.id}
-                                className="px-2 py-1 rounded bg-surfaceSubtle hover:bg-surfaceHover text-text-body hover:text-text-strong text-[11px]">{t("admin.entities.record")}</button>
-                              {mayManageLifecycle && e.state !== "deleted" && e.state !== "merged" && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    selectTab("merge");
-                                    setMergeSource(e.id);
-                                  }}
-                                  className="px-2 py-1 rounded bg-indigo-500/15 hover:bg-indigo-500/25 text-alt text-[11px] transition-colors duration-fast ease-soft cursor-pointer"
-                                >
-                                  {t("admin.entities.merge")}
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                        {expandedEntity === e.id && <tr><td colSpan={5} className="p-3 bg-surfaceSubtle">
-                          <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-line bg-surface p-3 text-[11px] font-mono text-text-body">{JSON.stringify(e, null, 2)}</pre>
-                        </td></tr>}
-                        </React.Fragment>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-              {!entitiesLoading && !entitiesListFailed && entitiesTotal != null && entitiesTotal > 0 && (
-                <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-text-muted">
-                  <span>{t("admin.pagination", { page: entitiesPage, pages: Math.ceil(entitiesTotal / PAGE_SIZE), total: entitiesTotal })}</span>
-                  <div className="flex gap-2">
-                    <button type="button" disabled={entitiesPage === 1} onClick={() => setEntitiesPage((p) => p - 1)} className="rounded-lg border border-line px-3 py-2 hover:bg-surfaceHover disabled:opacity-40">{t("catalog.prevPage")}</button>
-                    <button type="button" disabled={!entitiesHasMore} onClick={() => setEntitiesPage((p) => p + 1)} className="rounded-lg border border-line px-3 py-2 hover:bg-surfaceHover disabled:opacity-40">{t("catalog.nextPage")}</button>
-                  </div>
-                </div>
-              )}
-            </div>
+          {currentTab === "entities" && mayManageLifecycle && (
+            <EntityBrowser active={active} query={query} onQuery={setQuery}
+              onMerge={(source, target) => {
+                setMergeSource(source);
+                setMergeTarget(target ?? "");
+                setMergeMessage("");
+                setMergeNote("");
+                selectTab("merge");
+              }} />
           )}
+          {currentTab === "relations" && <RelationshipExplorer />}
 
           {currentTab === "definitions" && <DefinitionsEditor />}
 
@@ -554,6 +333,7 @@ export function CatalogWorkbench({ active }: { active: boolean }) {
           {currentTab === "publicSources" && <PublicSourcesAdmin />}
           </div>
         </TabPanel>
+        </DefinitionDraftProvider>
       </PageContainer>
 
       <ConfirmDialog open={mergePreview != null} title={t("admin.console.mergeTitle")}

@@ -5,7 +5,7 @@ import {
 } from "./permissions";
 import type { User } from "./api";
 
-export type CatalogAdminTab = "overview" | "entities" | "definitions" | "reviews"
+export type CatalogAdminTab = "overview" | "entities" | "relations" | "definitions" | "reviews"
   | "merge" | "extdb" | "shelves" | "exchange" | "ratelimits" | "assistant" | "curator" | "publicSources";
 
 const sectionPermissions: Partial<Record<CatalogAdminTab, string>> = {
@@ -15,6 +15,7 @@ const sectionPermissions: Partial<Record<CatalogAdminTab, string>> = {
   shelves: CATALOG_SHELVES_MANAGE,
   reviews: CATALOG_REVIEW_MANAGE,
   entities: CATALOG_LIFECYCLE_MANAGE,
+  relations: CATALOG_LIFECYCLE_MANAGE,
   merge: CATALOG_LIFECYCLE_MANAGE,
   assistant: ASSISTANT_MANAGE,
   curator: ASSISTANT_MANAGE,

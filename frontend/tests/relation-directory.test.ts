@@ -4,6 +4,8 @@ import {
   filterRelationDirectoryTemporal,
   hasTemporalQualifiers,
   relationDirectoryRows,
+  relationGraphSubset,
+  searchRelationRows,
   relationDirectorySearch,
   validPartialISODate,
 } from "../src/lib/relationDirectory";
@@ -24,6 +26,8 @@ test("statements sharing endpoints retain each qualifier while same-title record
   assert.equal(rows.flatMap((row) => row.records).length, records.length);
   assert.ok(relationDirectorySearch(rows[0], "ending"));
   assert.ok(relationDirectorySearch(rows[0], "别名"));
+  assert.deepEqual(searchRelationRows(rows, "ending")[0].records.map((r) => r.id), ["ed"]);
+  assert.deepEqual(searchRelationRows(rows, "别名")[0].records.map((r) => r.id), ["op", "ed"]);
 });
 
 test("incoming, outgoing and property-reference relationships preserve their actual endpoints", () => {
@@ -33,6 +37,40 @@ test("incoming, outgoing and property-reference relationships preserve their act
   assert.equal(rows[2].source?.id, "work");
   assert.equal(rows[2].target?.id, "person");
   assert.ok(relationDirectorySearch(rows[2], "member"));
+});
+
+const nodes = ["band", "work", "recording", "person"].map((id) => ({
+  id, name: id, type: "work", category: "work", level: id === "band" ? 0 : 1,
+}));
+const edge = (id: string, source: string, target: string) => ({ id, source, target, label: "Credit", type: "custom_credit" });
+
+test("the graph follows search and time filters without reintroducing other links between the same endpoints", () => {
+  const records = [
+    relation("current", "band", "work"),
+    relation("past", "band", "work", { ended: true }),
+    relation("other", "band", "recording"),
+  ];
+  const rows = relationDirectoryRows("band", records, entities).filter((row) => relationDirectorySearch(row, "别名"));
+  const visible = filterRelationDirectoryTemporal(rows, { activeOnly: true });
+  const links = records.map((r) => edge(r.id!, r.source_id, r.target_id));
+  const graph = relationGraphSubset("band", visible, nodes, links);
+  assert.deepEqual(graph.links.map((link) => link.id), ["current"]);
+  assert.deepEqual(graph.nodes.map((node) => node.id), ["band", "work"]);
+  assert.deepEqual(relationGraphSubset("band", [], nodes, links).nodes.map((node) => node.id), ["band"]);
+});
+
+test("graph retains true third-party endpoints and reversed structural links by record ID", () => {
+  const rows = relationDirectoryRows("band", [
+    relation("thirdParty", "work", "person", { character: "band" }),
+    relation("struct:subject", "band", "recording"),
+  ], entities);
+  const links = [edge("thirdParty", "work", "person"), edge("struct:subject", "recording", "band")];
+  const ref = relationGraphSubset("band", rows.slice(0, 1), nodes, links);
+  assert.deepEqual(ref.nodes.map((node) => node.id), ["band", "work", "person"]);
+  assert.deepEqual(ref.links, [links[0]]);
+  const subject = relationGraphSubset("band", rows.slice(1), nodes, links);
+  assert.deepEqual(subject.nodes.map((node) => node.id), ["band", "recording"]);
+  assert.deepEqual(subject.links, [links[1]]);
 });
 
 test("missing related summaries do not remove relationships or invent a title", () => {

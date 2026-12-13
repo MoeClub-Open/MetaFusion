@@ -1,4 +1,5 @@
 import type { Entity, Relation } from "@/components/catalog/api";
+import type { GraphLink, GraphNode } from "./api/catalog";
 
 type ReadableRelation = Omit<Relation, "version">;
 
@@ -133,11 +134,52 @@ export function relationDirectoryRows(subjectId: string, relations: ReadableRela
   return Array.from(rows.values());
 }
 
-export function relationDirectorySearch(row: RelationDirectoryRow, query: string) {
+/**
+ * Filter by statement ID, never by title or just the peer. A temporal filter
+ * can keep only one of two parallel statements. A release subject may also be
+ * drawn in reverse for the hierarchy, so the table and graph share its edge ID.
+ */
+export function relationGraphSubset(
+  subjectId: string,
+  rows: readonly RelationDirectoryRow[],
+  nodes: GraphNode[],
+  links: GraphLink[],
+): { nodes: GraphNode[]; links: GraphLink[] } {
+  const ids = new Set(rows.flatMap((row) => row.records.map((record) => record.id)));
+  const visibleLinks = links.filter((link) => !!link.id && ids.has(link.id));
+  // A reference in an attribute can point at the subject without it being
+  // either endpoint. Keep the original endpoints alongside the central node.
+  const endpoints = new Set([subjectId]);
+  for (const link of visibleLinks) {
+    endpoints.add(link.source);
+    endpoints.add(link.target);
+  }
+  return { links: visibleLinks, nodes: nodes.filter((node) => endpoints.has(node.id)) };
+}
+
+/** 对端或关系名称命中时保留整组；仅限定属性命中时只保留该条记录。 */
+export function searchRelationRows<R extends RelationDirectoryRow & { label?: string }>(
+  rows: readonly R[], query: string,
+): R[] {
   const needle = query.trim().toLocaleLowerCase();
-  if (!needle) return true;
-  const entityText = (entity?: Entity) => entity ? [entity.title, ...Object.values(entity.translations || {}).flatMap((text) => [text.title, ...(text.aliases || [])])] : [];
-  return JSON.stringify([row.type, row.kind, ...entityText(row.entity),
-    ...(row.direction === "reference" ? entityText(row.target) : []), row.records.map((record) => record.attributes)])
-    .toLocaleLowerCase().includes(needle);
+  if (!needle) return [...rows];
+  const entityText = (entity?: Entity) => entity ? [entity.title, ...Object.values(entity.translations || {})
+    .flatMap((text) => [text.title, ...(text.aliases || [])])] : [];
+  const visible: R[] = [];
+  for (const row of rows) {
+    const text = [row.type, row.kind, row.label, ...entityText(row.entity),
+      ...(row.direction === "reference" ? entityText(row.target) : [])];
+    if (text.some((value) => value?.toLocaleLowerCase().includes(needle))) {
+      visible.push(row);
+      continue;
+    }
+    const records = row.records.filter((record) =>
+      JSON.stringify(record.attributes ?? {}).toLocaleLowerCase().includes(needle));
+    if (records.length) visible.push({ ...row, records });
+  }
+  return visible;
+}
+
+export function relationDirectorySearch(row: RelationDirectoryRow, query: string) {
+  return searchRelationRows([row], query).length > 0;
 }

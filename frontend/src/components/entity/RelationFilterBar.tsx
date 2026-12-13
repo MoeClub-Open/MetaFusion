@@ -129,11 +129,12 @@ function FilterChip({
     <button
       type="button"
       onClick={onClick}
+      aria-pressed={active}
       title={count === undefined ? label : `${label} (${count})`}
-      className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-control border text-xs transition-all cursor-pointer ${
+      className={`mf-focus shrink-0 inline-flex items-center gap-1 px-2.5 py-1 min-h-8 rounded-control border text-xs transition-colors cursor-pointer ${
         active
           ? "bg-primary text-primary-foreground border-primary font-medium shadow-xs"
-          : "border-line bg-black/[0.03] dark:bg-white/[0.04] text-gray-600 dark:text-gray-300 hover:border-primary/40 hover:text-gray-900 dark:hover:text-white"
+          : "border-line bg-surfaceSubtle text-text-body hover:border-primary/40 hover:text-text-strong"
       }`}
     >
       <span className="truncate max-w-[12rem]">{label}</span>

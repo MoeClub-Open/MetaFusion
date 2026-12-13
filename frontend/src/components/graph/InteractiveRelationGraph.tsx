@@ -55,6 +55,8 @@ export interface InteractiveRelationGraphProps {
   headerRightExtra?: React.ReactNode;
   embedded?: boolean;
   defaultScope?: "all" | "structure" | "relations";
+  /** 目录已经提供分面。筛选中只展示命中边，禁止布局自身的范围再次排除结果。 */
+  directoryScope?: "context" | "filtered";
 }
 
 type GraphScopeMode = "all" | "structure" | "relations";
@@ -271,6 +273,7 @@ export const InteractiveRelationGraph: React.FC<InteractiveRelationGraphProps> =
   headerRightExtra,
   embedded = false,
   defaultScope = "all",
+  directoryScope,
 }) => {
   const { t, tr, locale } = useI18n();
   const { kinds } = useDefinitions();
@@ -368,7 +371,7 @@ export const InteractiveRelationGraph: React.FC<InteractiveRelationGraphProps> =
   const hasStructureLinks = useMemo(() => links.some((l) => Boolean(l.is_hierarchical)), [links]);
   const hasRelationLinks = useMemo(() => links.some((l) => !l.is_hierarchical), [links]);
   const effectiveScope: GraphScopeMode =
-    hasStructureLinks && hasRelationLinks ? scopeMode : "all";
+    directoryScope !== "filtered" && hasStructureLinks && hasRelationLinks ? scopeMode : "all";
 
   const scopeLinks = useMemo(() => {
     if (effectiveScope === "structure") return links.filter((l) => Boolean(l.is_hierarchical));
@@ -380,8 +383,8 @@ export const InteractiveRelationGraph: React.FC<InteractiveRelationGraphProps> =
   }, [links, effectiveScope, centerEntityId]);
 
   const nonHierarchicalScopeLinks = useMemo(
-    () => scopeLinks.filter((l) => !l.is_hierarchical),
-    [scopeLinks],
+    () => directoryScope ? [] : scopeLinks.filter((l) => !l.is_hierarchical),
+    [scopeLinks, directoryScope],
   );
 
   const facetRows = useMemo(
@@ -430,6 +433,11 @@ export const InteractiveRelationGraph: React.FC<InteractiveRelationGraphProps> =
     }
     return list;
   }, [nodes, activeNodeIds, centerEntityId, centerEntityType]);
+
+  // 当前高亮节点已被筛掉时，检查器不能继续展示旧记录。
+  useEffect(() => {
+    if (selectedNode && !activeNodeIds.has(selectedNode.id)) setSelectedNode(null);
+  }, [selectedNode, activeNodeIds]);
 
   const isCompact = viewport.w < 640;
   const maxColsPerGroup = viewport.w < 520 ? 2 : viewport.w < 860 ? 3 : 5;
@@ -927,7 +935,7 @@ export const InteractiveRelationGraph: React.FC<InteractiveRelationGraphProps> =
             <div className="mr-1 border-r border-border/60 pr-2">{headerRightExtra}</div>
           )}
 
-          {hasStructureLinks && hasRelationLinks && (
+          {directoryScope !== "filtered" && hasStructureLinks && hasRelationLinks && (
             <div className="flex items-center bg-secondary/80 rounded-lg p-0.5 border border-border/50 text-[11px]">
               {(
                 [

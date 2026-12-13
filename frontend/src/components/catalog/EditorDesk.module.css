@@ -1,0 +1,122 @@
+/* 用容器宽度决定面板布局，历史恢复时编辑器可能嵌在较窄的正文区域。 */
+.root {
+  container: editor / inline-size;
+  --desk-bar: 3.75rem;
+  --desk-edge: calc(var(--cv-editor-top) + var(--desk-bar));
+  color: var(--text-body-color);
+  background: var(--bg-color);
+  border: 1px solid var(--line-color);
+  border-radius: var(--radius-card);
+  font-size: 13px;
+}
+.header, .status, .workspace, .tabs button, .line, .current, .inspectButton {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-width: 0;
+}
+.header {
+  position: sticky;
+  top: var(--cv-editor-top);
+  z-index: 25;
+  padding-inline: .875rem;
+  height: var(--desk-bar);
+  background: var(--surface-color);
+  border-bottom: 1px solid var(--line-color);
+}
+.header svg, .columns svg { flex-shrink: 0; }
+.status { font-size: .75rem; color: var(--text-muted-color); margin-inline-end: .5rem; }
+.columns {
+  display: grid;
+  grid-template-columns: clamp(11rem, 16%, 15rem) minmax(0,1fr) clamp(15rem, 20%, 21rem);
+  align-items: start;
+  min-height: max(22rem, calc(100dvh - var(--desk-edge) - 3rem));
+}
+.navigation, .inspector {
+  position: sticky;
+  top: var(--desk-edge);
+  max-height: calc(100dvh - var(--desk-edge));
+  overflow: auto;
+  background: var(--surface-color);
+  scrollbar-width: thin;
+}
+.navigation { border-inline-end: 1px solid var(--line-color); }
+.inspector { border-inline-start: 1px solid var(--line-color); }
+.group, .tabs {
+  display: flex;
+  flex-direction: column;
+  gap: .25rem;
+  padding: .875rem;
+  border-bottom: 1px solid var(--line-color);
+}
+.group h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text-muted-color);
+  font-size: .75rem;
+  font-weight: 600;
+  margin-block-end: .25rem;
+}
+.group h3 span { font-variant-numeric: tabular-nums; color: var(--text-strong-color); }
+.workspace { padding: .875rem; border-block-end: 1px solid var(--line-color); font-weight: 600; }
+.line, .current {
+  margin-inline: -.375rem;
+  padding: .375rem;
+  text-align: left;
+  border-radius: var(--radius-chip);
+}
+.line, .tabs button, .inspectButton { cursor: pointer; }
+.line:hover, .workspace:hover, .tabs button:hover, .inspectButton:hover { background: var(--surface-hover-color); }
+.tabs button {
+  text-align: left;
+  padding: .5rem;
+  border-radius: var(--radius-chip);
+  line-height: 1.35;
+}
+.tabs button[aria-selected="true"], .current, .inspectButton[aria-expanded="true"] {
+  color: var(--primary-color);
+  background: color-mix(in srgb, var(--primary-color) 12%, transparent);
+  font-weight: 600;
+}
+.tabs button[aria-selected="true"] { box-shadow: inset 3px 0 var(--primary-color); }
+.content { padding: 1rem; min-width: 0; }
+.content :global(.cv-editor-panel) > fieldset {
+  background: var(--surface-color);
+  min-width: 0;
+  padding: 1rem;
+}
+.content :global(.cv-editor-panel) > fieldset > legend {
+  color: var(--text-strong-color);
+  font-family: inherit;
+  font-size: .875rem;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.content :global(.cv-grid) { grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: .75rem; }
+.content :global(.cv-editor-panel) label { color: var(--text-body-color); font-size: .8125rem; }
+.content :global(.cv-editor-panel) :global(.cv-hint) { color: var(--text-muted-color); opacity: 1; }
+.content :global(.article-rich-editor) :global(.article-toolbar):first-child { top: var(--desk-edge); }
+.content [data-editor-field] { scroll-margin-top: calc(var(--desk-edge) + 4rem); }
+.content [data-editor-field]:focus-visible { outline: 2px solid var(--ring-color); outline-offset: 3px; }
+.small, .inspectButton { display: none; }
+
+@container editor (width < 64rem) {
+  .columns { grid-template-columns: minmax(0,1fr); }
+  .navigation { border-inline-end: none; z-index: 21; }
+  .tabs { flex-direction: row; overflow-x: auto; padding: .375rem; scrollbar-width: thin; }
+  .tabs button { white-space: nowrap; flex: none; }
+  .tabs button[aria-selected="true"] { box-shadow: inset 0 -2px var(--primary-color); }
+  .inspector, .desktop { display: none; }
+  .inspector[data-open="true"] { display: block; grid-row: 2; z-index: 22; position: sticky; max-height: 45dvh; }
+  .small { display: block; }
+  .inspectButton { display: flex; min-height: 2.5rem; padding-inline: .5rem; }
+  .content :global(.article-rich-editor) :global(.article-toolbar):first-child { top: calc(var(--desk-edge) + 3.25rem); }
+}
+@container editor (width < 36rem) {
+  .status { display: none; }
+  .content, .content :global(.cv-editor-panel) > fieldset { padding: .625rem; }
+  .header { padding-inline: .5rem; gap: .3rem; }
+  .tabs button { min-height: 2.5rem; }
+  .tabs button svg { display: none; }
+}

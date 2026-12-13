@@ -2,9 +2,7 @@ import { EntityEditor } from "@/components/catalog/EntityEditor";
 import { Navbar } from "@/components/Navbar";
 import { PageShell } from "@/components/ui/PageShell";
 
-// 编辑器样式统一在 globals.css（与 /catalog/[id] 编辑页共用）；v1 的 catalog/catalog.css
-// 已整体删除（写死深色、且与 globals.css 的 .cv-* 同名双定义），本页不再需要任何路由级 CSS。
-// 页面容器用 PageShell（原来写死在 .cv-page 的 72rem + 内边距已删除）。
+// 新建与已有条目共用工作台宽度，编辑器根据可用空间收起两侧面板。
 export default async function Page({
   searchParams,
 }: {
@@ -22,7 +20,7 @@ export default async function Page({
     <>
       <Navbar />
       {/* CatalogProvider 已在 app/layout.tsx 全站挂载，这里不再重复挂。 */}
-      <PageShell width="page" spacing="none">
+      <PageShell width="workspace" spacing="none">
         <EntityEditor initialKind={initialKind} />
       </PageShell>
     </>
