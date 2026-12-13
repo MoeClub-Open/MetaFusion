@@ -29,7 +29,7 @@ export function isOpaqueAuthorityId(value: string | undefined | null): boolean {
 export function isMachineToken(token: string | undefined | null): boolean {
   const t = (token || "").trim();
   if (!t) return false;
-  // attributes.publisher / attributes.foo.bar
+  // attributes.catalog_number / attributes.foo.bar
   if (/^attributes(?:\.[A-Za-z0-9_]+)+$/.test(t)) return true;
   // AUX-P2 / AUX-FOO_1
   if (/^AUX-[A-Za-z0-9_-]+$/i.test(t)) return true;

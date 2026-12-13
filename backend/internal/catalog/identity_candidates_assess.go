@@ -237,6 +237,7 @@ func (s *Store) FindIdentityCandidatesBatch(ctx context.Context, in IdentityBatc
 type creditPeers struct {
 	Creators   []string
 	Performers []string
+	Publishers []string
 }
 
 func loadCreditPeers(ctx context.Context, q queryer, entityIDs []string) (map[string]creditPeers, error) {
@@ -246,7 +247,7 @@ func loadCreditPeers(ctx context.Context, q queryer, entityIDs []string) (map[st
 	}
 	rows, err := q.QueryContext(ctx, `SELECT source_id::text, target_id::text, type
 		FROM catalog.relations
-		WHERE type IN ('created_by','produced_by','directed_by','composed_by','lyricist_of','developed_by','performed_by','voiced_by')
+		WHERE type IN ('created_by','produced_by','directed_by','composed_by','lyricist_of','developed_by','performed_by','voiced_by','published_by')
 		  AND source_id = ANY($1::uuid[])
 		ORDER BY id`, pq.Array(entityIDs))
 	if err != nil {
@@ -272,6 +273,9 @@ func loadCreditPeers(ctx context.Context, q queryer, entityIDs []string) (map[st
 			p.Creators = appendOnce(p.Creators, targetID)
 		case "performed_by", "voiced_by":
 			p.Performers = appendOnce(p.Performers, targetID)
+		case "published_by":
+			// A release can have several publishers. Operators do not establish a label match.
+			p.Publishers = appendOnce(p.Publishers, targetID)
 		}
 		out[sourceID] = p
 	}
@@ -536,8 +540,8 @@ func assessMatch(in IdentityCandidateQuery, item IdentityCandidateMatch, peers c
 	if len(peers.Performers) > 0 {
 		summary["performer"] = append([]string{}, peers.Performers...)
 	}
-	if labels := attributeValues(e.Attributes, "publisher"); len(labels) > 0 {
-		summary["label"] = labels
+	if len(peers.Publishers) > 0 {
+		summary["label"] = append([]string{}, peers.Publishers...)
 	}
 	if nums := attributeValues(e.Attributes, "catalog_number"); len(nums) > 0 {
 		if len(nums) == 1 {
@@ -577,11 +581,10 @@ func assessMatch(in IdentityCandidateQuery, item IdentityCandidateMatch, peers c
 			}
 		}
 		if len(in.Context.Label) > 0 {
-			labels := attributeValues(e.Attributes, "publisher")
-			if intersectAny(labels, in.Context.Label) {
+			if intersectAny(peers.Publishers, in.Context.Label) {
 				add("ctx_label")
 				ctxHits++
-			} else if len(labels) > 0 {
+			} else if len(peers.Publishers) > 0 {
 				conflicts = append(conflicts, "ctx_label_mismatch")
 			}
 		}

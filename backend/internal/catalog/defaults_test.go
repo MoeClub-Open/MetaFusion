@@ -120,12 +120,48 @@ func TestDefaultsFieldApplicability(t *testing.T) {
 			t.Errorf("work 应可组合字段 %s", field)
 		}
 	}
-	for _, field := range []string{"catalog_number", "barcode", "isbn", "publisher"} {
+	for _, field := range []string{"catalog_number", "barcode", "isbn"} {
 		if contains(d.Fields[field].ApplicableKinds, "work") {
 			t.Errorf("产品标识 %s 不应直接属于 work", field)
 		}
 		if !contains(d.Fields[field].ApplicableKinds, "release") {
 			t.Errorf("产品标识 %s 应属于 release", field)
+		}
+	}
+}
+
+// 发行和运营主体各自只有一条写入路径，禁用字段也不能用来复活旧格式。
+func TestDefaultsReleaseRolesAreRelationsOnly(t *testing.T) {
+	d := Defaults()
+	for _, code := range []string{"published_by", "operated_by"} {
+		r := d.Relations[code]
+		if !r.Enabled || !r.CountsAsCredit || r.ParticipantSlot != "person" ||
+			len(r.SourceKinds) != 1 || r.SourceKinds[0] != "release" ||
+			len(r.TargetKinds) != 1 || r.TargetKinds[0] != "agent" {
+			t.Fatalf("unexpected release credit %s: %+v", code, r)
+		}
+	}
+	agent := "00000000-0000-0000-0000-000000000001"
+	ref := func(string, []string) error { return nil }
+	e := Entity{Kind: "release", Title: "Album", State: "active", Translations: map[string]Translation{"en": {Title: "Album"}}}
+	for _, code := range []string{"publisher", "operator", "published_by", "operated_by"} {
+		if _, ok := d.Fields[code]; ok {
+			t.Fatalf("unexpected release role field %s", code)
+		}
+		e.Attributes = map[string]any{code: agent}
+		if err := d.validateEntity(e, ref, false); err == nil || err.Error() != "unknown_field: "+code {
+			t.Fatalf("release role attribute %s: %v", code, err)
+		}
+		e.Attributes = map[string]any{"attribute_history": []any{map[string]any{"field": code, "entity_value": agent, "valid_from": "2025"}}}
+		if err := d.validateEntity(e, ref, false); err == nil || err.Error() != "attribute_history: unknown_field: "+code {
+			t.Fatalf("release role history %s: %v", code, err)
+		}
+		for _, enabled := range []bool{true, false} {
+			d.Fields[code] = Field{Names: names("主体", "Agent"), Type: "entity", Kinds: []string{"agent"}, ApplicableKinds: []string{"release"}, Enabled: enabled}
+			if err := d.Validate(); err == nil || err.Error() != "reserved_field: "+code {
+				t.Fatalf("redeclared release role %s (enabled=%t): %v", code, enabled, err)
+			}
+			delete(d.Fields, code)
 		}
 	}
 }

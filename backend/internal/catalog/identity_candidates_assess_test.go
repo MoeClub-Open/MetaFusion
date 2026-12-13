@@ -19,13 +19,13 @@ import (
 
 func TestAssessMatchActions(t *testing.T) {
 	base := IdentityCandidateMatch{Matched: IdentityCandidateEntity{
-		ID: "a", Kind: "work", Title: "Star Song",
+		ID: "a", Kind: "release", Title: "Star Song",
 		Translations:  map[string]Translation{"en": {Title: "Star Song", Aliases: []string{"star theme"}}},
 		ExternalLinks: []ExternalLink{linkFromID("wikidata", "Q1")},
-		Attributes:    map[string]any{"catalog_number": "TECI-1", "publisher": "label-1"},
+		Attributes:    map[string]any{"catalog_number": "TECI-1"},
 	}}
 	q := IdentityCandidateQuery{
-		Kind: "work", Titles: []string{"star song"},
+		Kind: "release", Titles: []string{"star song"},
 		ExternalLinks: []IdentityExternalCriterion{{Kind: "wikidata", Value: "Q1"}},
 		Context: &IdentityContext{
 			Creator:       []string{"11111111-1111-1111-1111-111111111111"},
@@ -37,17 +37,19 @@ func TestAssessMatchActions(t *testing.T) {
 	peers := creditPeers{
 		Creators:   []string{"11111111-1111-1111-1111-111111111111"},
 		Performers: []string{"22222222-2222-2222-2222-222222222222"},
+		Publishers: []string{"label-1"},
 	}
 	a := assessMatch(q, base, peers)
 	if a.RecommendedAction != ActionReuse || a.Confidence < 0.9 {
 		t.Fatalf("reuse: %+v", a)
 	}
 	if !slices.Contains(a.MatchedFields, "external_id") || !slices.Contains(a.MatchedFields, "title_exact") ||
-		!slices.Contains(a.MatchedFields, "ctx_creator") || !slices.Contains(a.MatchedFields, "ctx_catalog_number") {
+		!slices.Contains(a.MatchedFields, "ctx_creator") || !slices.Contains(a.MatchedFields, "ctx_label") ||
+		!slices.Contains(a.MatchedFields, "ctx_catalog_number") {
 		t.Fatalf("reasons: %+v", a.MatchedFields)
 	}
 
-	conflictQ := IdentityCandidateQuery{Kind: "work", Titles: []string{"star song"}, Context: &IdentityContext{
+	conflictQ := IdentityCandidateQuery{Kind: "release", Titles: []string{"star song"}, Context: &IdentityContext{
 		Creator: []string{"33333333-3333-3333-3333-333333333333"},
 	}}
 	a = assessMatch(conflictQ, base, peers)
@@ -55,12 +57,12 @@ func TestAssessMatchActions(t *testing.T) {
 		t.Fatalf("distinct: %+v", a)
 	}
 
-	a = assessMatch(IdentityCandidateQuery{Kind: "work", Titles: []string{"star song"}}, base, creditPeers{})
+	a = assessMatch(IdentityCandidateQuery{Kind: "release", Titles: []string{"star song"}}, base, creditPeers{})
 	if a.RecommendedAction != ActionReview || !slices.Contains(a.MatchedFields, "title_exact") {
 		t.Fatalf("review: %+v", a)
 	}
 
-	a = assessMatch(IdentityCandidateQuery{Kind: "work", Titles: []string{"star theme"}}, base, creditPeers{})
+	a = assessMatch(IdentityCandidateQuery{Kind: "release", Titles: []string{"star theme"}}, base, creditPeers{})
 	if !slices.Contains(a.MatchedFields, "alias") || slices.Contains(a.MatchedFields, "title_exact") {
 		t.Fatalf("alias: %+v", a)
 	}
@@ -90,6 +92,34 @@ func TestAssessMatchActions(t *testing.T) {
 	}
 }
 
+func TestAssessMatchLabelUsesPublisherRelationsOnly(t *testing.T) {
+	q := IdentityCandidateQuery{Kind: "release", Titles: []string{"shared"}, Context: &IdentityContext{Label: []string{"label-a"}}}
+	// An old attribute in a snapshot must not supply evidence for or against a match.
+	item := IdentityCandidateMatch{Matched: IdentityCandidateEntity{
+		Kind: "release", Title: "Shared", Attributes: map[string]any{"publisher": "label-a"},
+	}}
+	for _, tc := range []struct {
+		name       string
+		publishers []string
+		hit        bool
+		conflict   bool
+	}{
+		{"unknown", nil, false, false},
+		{"co-published", []string{"label-b", "label-a"}, true, false},
+		{"different", []string{"label-b", "label-c"}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := assessMatch(q, item, creditPeers{Publishers: tc.publishers})
+			labels, ok := a.ContextSummary["label"].([]string)
+			if ok != (len(tc.publishers) > 0) || !slices.Equal(labels, tc.publishers) ||
+				slices.Contains(a.MatchedFields, "ctx_label") != tc.hit ||
+				slices.Contains(a.Conflicts, "ctx_label_mismatch") != tc.conflict {
+				t.Fatalf("unexpected publisher evidence: %+v", a)
+			}
+		})
+	}
+}
+
 func TestIdentityBatchHTTPValidation(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
@@ -103,7 +133,7 @@ func TestIdentityBatchHTTPValidation(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/api/catalog/entities/candidates/batch", strings.NewReader(payload))
 		req.RemoteAddr = "198.51.100.50:1234"
 		r.ServeHTTP(w, req)
-	if w.Code != 400 {
+		if w.Code != 400 {
 			t.Fatalf("%s: %d %s", payload, w.Code, w.Body.String())
 		}
 	}
@@ -231,16 +261,21 @@ func TestPostgresIdentityBatchContextRanksNotFilters(t *testing.T) {
 	artistA := f.save(Entity{Kind: "agent", Title: "Artist A"})
 	artistB := f.save(Entity{Kind: "agent", Title: "Artist B"})
 	label := f.save(Entity{Kind: "agent", Title: "Label Co"})
-	sameA := f.save(Entity{Kind: "release", Title: "Shared Title", Attributes: map[string]any{"publisher": label.ID, "catalog_number": "CAT-1"}})
+	otherLabel := f.save(Entity{Kind: "agent", Title: "Other Label"})
+	sameA := f.save(Entity{Kind: "release", Title: "Shared Title", Attributes: map[string]any{"catalog_number": "CAT-1"}})
 	sameB := f.save(Entity{Kind: "release", Title: "Shared Title", Attributes: map[string]any{"catalog_number": "CAT-OTHER"}})
-	if _, err := f.s.SaveRelation(ctx, RelationEdit{Relation: Relation{Type: "created_by", SourceID: sameA.ID, TargetID: artistA.ID, Attributes: map[string]any{}}, EditNote: "ctx", Sources: fixtureSources()}, f.u); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.s.SaveRelation(ctx, RelationEdit{Relation: Relation{Type: "created_by", SourceID: sameB.ID, TargetID: artistB.ID, Attributes: map[string]any{}}, EditNote: "ctx", Sources: fixtureSources()}, f.u); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.s.SaveRelation(ctx, RelationEdit{Relation: Relation{Type: "performed_by", SourceID: sameA.ID, TargetID: artistA.ID, Attributes: map[string]any{}}, EditNote: "ctx", Sources: fixtureSources()}, f.u); err != nil {
-		t.Fatal(err)
+	for _, rel := range []Relation{
+		{Type: "created_by", SourceID: sameA.ID, TargetID: artistA.ID},
+		{Type: "created_by", SourceID: sameB.ID, TargetID: artistB.ID},
+		{Type: "performed_by", SourceID: sameA.ID, TargetID: artistA.ID},
+		{Type: "published_by", SourceID: sameA.ID, TargetID: otherLabel.ID},
+		{Type: "published_by", SourceID: sameA.ID, TargetID: label.ID},
+		{Type: "published_by", SourceID: sameB.ID, TargetID: otherLabel.ID},
+		{Type: "operated_by", SourceID: sameB.ID, TargetID: label.ID},
+	} {
+		if _, err := f.s.SaveRelation(ctx, RelationEdit{Relation: rel, EditNote: "ctx", Sources: fixtureSources()}, f.u); err != nil {
+			t.Fatalf("%s: %v", rel.Type, err)
+		}
 	}
 
 	batch, err := f.s.FindIdentityCandidatesBatch(ctx, IdentityBatchRequest{Queries: []IdentityBatchQuery{{
@@ -270,6 +305,13 @@ func TestPostgresIdentityBatchContextRanksNotFilters(t *testing.T) {
 	}
 	if ids[sameA.ID].RecommendedAction != ActionReuse || ids[sameB.ID].RecommendedAction != ActionDistinct {
 		t.Fatalf("unexpected actions: %+v", ids)
+	}
+	labelsA, _ := ids[sameA.ID].ContextSummary["label"].([]string)
+	labelsB, _ := ids[sameB.ID].ContextSummary["label"].([]string)
+	if len(labelsA) != 2 || !slices.Contains(labelsA, label.ID) || !slices.Contains(labelsA, otherLabel.ID) ||
+		!slices.Contains(ids[sameA.ID].MatchedFields, "ctx_label") ||
+		!slices.Equal(labelsB, []string{otherLabel.ID}) || !slices.Contains(ids[sameB.ID].Conflicts, "ctx_label_mismatch") {
+		t.Fatalf("unexpected publisher ranks: %+v", ids)
 	}
 	if batch.Results[0].Items[0].Matched.ID != sameA.ID {
 		t.Fatalf("ranking: first=%s assessments=%+v", batch.Results[0].Items[0].Matched.ID, ids)

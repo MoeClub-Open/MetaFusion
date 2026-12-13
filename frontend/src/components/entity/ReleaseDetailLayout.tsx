@@ -1,13 +1,13 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { api, Entity, type Relation, mapLimit, title as entityTitle } from "@/components/catalog/api";
 import { useI18n } from "@/i18n/I18nProvider";
 import { useAuth } from "@/lib/authContext";
 import { isAdultEntity, useAdultContentMode } from "@/lib/adultContent";
-import { canEditEntity } from "@/lib/permissions";
+import { can, canEditEntity, CATALOG_RELATION_EDIT } from "@/lib/permissions";
 import {
   useDefinitions,
   getKindName,
@@ -23,25 +23,31 @@ import { EntityIdentityHeader } from "@/components/entity/EntityIdentityHeader";
 import { QualityBadge } from "@/components/catalog/QualityBadge";
 import { Card } from "@/components/ui/Card";
 import { SectionTitle } from "@/components/ui/SectionTitle";
-import { EntityStaffSection } from "@/components/entity/EntityStaffSection";
+import { StaffCharacterSection } from "@/components/entity/StaffCharacterSection";
 import { EntityRelationDirectory, type RelationView } from "@/components/entity/EntityRelationDirectory";
 import { EntityRelationOverview } from "@/components/entity/EntityRelationOverview";
-import { isCreditRelation } from "@/components/entity/staffCredits";
+import { buildStaffCredits, isCreditRelation } from "@/components/entity/staffCredits";
 import { AggregateRelationList } from "@/components/catalog/AggregateRelationList";
 import { classifyLoadFailure, DetailNotFound, DetailUnavailable, type LoadFailureKind } from "@/components/common/DetailLoadStates";
 import { RecordList, GroupAttributeInline, LocatorInline } from "@/components/catalog/TemplateAttributeSections";
-import { EntityLink } from "@/components/catalog/Fields";
+import {
+  completeReleaseResponsibilities,
+  releaseAgentFacts,
+  RELEASE_RESPONSIBILITIES,
+  responsibilityScope,
+  withoutReleaseResponsibilities,
+} from "@/lib/releaseResponsibilities";
 import { formatDuration as formatDurationShared } from "@/lib/duration";
 import { AdaptiveCardCover } from "@/components/common/AdaptiveCardCover";
 import { EntityCover } from "@/components/common/EntityCover";
 import { coverUrl, resolveCover } from "@/lib/cover";
 import { EntityPictureGallery } from "@/components/entity/EntityPictureGallery";
-import { HistoricalModeBanner } from "@/components/entity/EntityTemporalSnapshot";
+import { HistoricalModeBanner, ReleaseAgentFacts } from "@/components/entity/EntityTemporalSnapshot";
 import { EntityTemporalWorkspace } from "@/components/entity/EntityTemporalWorkspace";
 import { fetchEntityTimeline, type EntityAsOfResponse } from "@/lib/api/temporal";
 import { WorkFacts, entityHasFacts } from "@/components/work/WorkFacts";
 import { pickRecordTitle } from "@/lib/titles";
-import { fetchEntityRelationshipPreview, type RelationshipRecord } from "@/lib/catalogRelationships";
+import { fetchEntityRelationshipPreview, type EntityRelationships, type RelationshipRecord } from "@/lib/catalogRelationships";
 import type { GraphLink, GraphNode } from "@/lib/api";
 import { EntityArticle } from "@/components/catalog/EntityArticle";
 import { ARTICLE_ANCHOR_TABS } from "@/lib/catalogArticle";
@@ -91,17 +97,6 @@ function attrList(v: unknown): Record<string, any>[] {
   if (!Array.isArray(v)) return [];
   return v.filter((x) => x && typeof x === "object") as Record<string, any>[];
 }
-
-function localizedText(v: unknown, locale: string): string {
-  if (typeof v === "string") return v;
-  if (v && typeof v === "object") {
-    const rec = v as Record<string, string>;
-    // 统一回退链：精确语种 → 短码 → zh-CN → zh-TW → ja → en-US（此前缺繁中/日文两档）。
-    return resolveLocalizedName(rec, locale, "");
-  }
-  return "";
-}
-
 
 type Occurrence = {
   /** 引用形态：实体在批量响应的共享 entities 表里，按 id 取。 */
@@ -196,14 +191,6 @@ export default function ReleaseDetailLayout() {
   useEffect(() => {
     setRevealedAdultImages(false);
   }, [releaseId, adultMode]);
-  const [releaseStaffCount, setReleaseStaffCount] = useState(0);
-  // 署名计数未回告前视为"加载中"：计数初始 0 不能直接决定挂载，否则
-  // EntityStaffSection 永远没有机会加载，含署名的发行首次进入也看不到人员。
-  const [releaseStaffLoaded, setReleaseStaffLoaded] = useState(false);
-  const handleReleaseStaffCount = useCallback((n: number) => {
-    setReleaseStaffCount(n);
-    setReleaseStaffLoaded(true);
-  }, []);
   const [siblingReleases, setSiblingReleases] = useState<Entity[]>([]);
   const [editionGroup,setEditionGroup] = useState<Entity | null>(null);
   const [editionsError,setEditionsError] = useState("");
@@ -442,9 +429,9 @@ export default function ReleaseDetailLayout() {
   const [commentCount, setCommentCount] = useState<number | null>(null);
   const [revisions, setRevisions] = useState<any[]>([]);
   const [revisionsState, setRevisionsState] = useState<"loading" | "ready" | "error">("loading");
-  const [releaseRelItems, setReleaseRelItems] = useState<RelationshipRecord[]>([]);
-  const [releaseRelEntities, setReleaseRelEntities] = useState<Record<string, Entity>>({});
-  const [releaseRelTruncated, setReleaseRelTruncated] = useState(false);
+  const [releaseRels, setReleaseRels] = useState<EntityRelationships | null>(null);
+  const [releaseRelError, setReleaseRelError] = useState(false);
+  const [relationRetry, setRelationRetry] = useState(0);
   const [releaseRelView, setReleaseRelView] = useState<RelationView>("cards");
   const [externalGalleryIndex, setExternalGalleryIndex] = useState<number | null>(null);
   const [activeAsOf, setActiveAsOf] = useState<EntityAsOfResponse | null>(null);
@@ -471,24 +458,27 @@ export default function ReleaseDetailLayout() {
 
   useEffect(() => {
     if (!releaseId) return;
-    let alive = true;
+    const ctrl = new AbortController();
+    setReleaseRels(null);
+    setReleaseRelError(false);
     fetchEntityRelationshipPreview(releaseId, user?.id || "")
-      .then((res) => {
-        if (!alive) return;
-        setReleaseRelItems(Array.isArray(res.items) ? res.items : []);
-        setReleaseRelEntities(res.entities || {});
-        setReleaseRelTruncated(!!res.truncated);
+      .then(async (preview) => {
+        if (ctrl.signal.aborted) return;
+        try {
+          const result = await completeReleaseResponsibilities(preview, ctrl.signal);
+          if (!ctrl.signal.aborted) setReleaseRels(result);
+        } catch {
+          if (ctrl.signal.aborted) return;
+          // 保留预览中的其他关系，避免把半份联合发行名单显示为完整结果。
+          setReleaseRels(withoutReleaseResponsibilities(preview));
+          setReleaseRelError(true);
+        }
       })
       .catch(() => {
-        if (!alive) return;
-        setReleaseRelItems([]);
-        setReleaseRelEntities({});
-        setReleaseRelTruncated(false);
+        if (!ctrl.signal.aborted) setReleaseRelError(true);
       });
-    return () => {
-      alive = false;
-    };
-  }, [releaseId, user?.id, reloadKey]);
+    return () => ctrl.abort();
+  }, [releaseId, user?.id, reloadKey, relationRetry]);
 
   const releaseRelationGroupOrder = useMemo(() => {
     const ordered: string[] = [];
@@ -501,7 +491,7 @@ export default function ReleaseDetailLayout() {
   }, [dynamicDefs, release?.attributes]);
 
   const effectiveReleaseRelItems = useMemo<RelationshipRecord[]>(() => {
-    if (!activeAsOf) return releaseRelItems;
+    if (!activeAsOf) return releaseRels?.items || [];
     return (activeAsOf.active_relations || []).map((link, idx) => ({
       id: link.relation_id || link.key || `${link.rule_code}:${link.source_id}:${link.target_id}:${idx}`,
       type: link.rule_code.startsWith("relation:") ? link.rule_code.slice("relation:".length) : link.rule_code,
@@ -512,11 +502,11 @@ export default function ReleaseDetailLayout() {
       position: idx,
       attributes: link.attributes || {},
     }));
-  }, [activeAsOf, releaseRelItems]);
+  }, [activeAsOf, releaseRels]);
 
   const effectiveReleaseRelEntities = useMemo<Record<string, Entity>>(() => {
-    if (!activeAsOf) return releaseRelEntities;
-    const merged: Record<string, Entity> = { ...releaseRelEntities };
+    if (!activeAsOf) return releaseRels?.entities || {};
+    const merged: Record<string, Entity> = { ...releaseRels?.entities };
     for (const [eid, summary] of Object.entries(activeAsOf.entities || {})) {
       merged[eid] = {
         ...(merged[eid] || {
@@ -540,7 +530,26 @@ export default function ReleaseDetailLayout() {
       } as Entity;
     }
     return merged;
-  }, [activeAsOf, releaseRelEntities]);
+  }, [activeAsOf, releaseRels]);
+
+  const editResponsibilities = !activeAsOf && canEditEntity(user, release) && can(user, CATALOG_RELATION_EDIT);
+  const responsibilities = useMemo(() => RELEASE_RESPONSIBILITIES.map((type) => ({
+    type, facts: releaseAgentFacts(type, activeAsOf, releaseRels, locale, titleOrder, editResponsibilities),
+  })), [activeAsOf, releaseRels, locale, titleOrder, editResponsibilities]);
+
+  // 署名页签、计数和详情使用同一份数据，切到时点时不再单独请求当前署名。
+  const releaseCredits = useMemo(() => {
+    const facts = new Map(responsibilities.flatMap(({ facts }) => facts.map((fact) => [fact.relation_id, fact] as const)));
+    return buildStaffCredits({
+      entityId: releaseId, relations: effectiveReleaseRelItems, relEntities: effectiveReleaseRelEntities,
+      defs: dynamicDefs, locale, tr,
+    }).map((credit) => {
+      const fact = facts.get(credit.id);
+      if (!fact) return credit;
+      const scope = responsibilityScope(fact, dynamicDefs, locale, t);
+      return { ...credit, creditRole: credit.creditRole || fact.role, contextLabel: [credit.contextLabel, scope].filter(Boolean).join(" · ") };
+    });
+  }, [releaseId, effectiveReleaseRelItems, effectiveReleaseRelEntities, dynamicDefs, locale, tr, t, responsibilities]);
 
   const overviewReleaseRelations = useMemo(
     () =>
@@ -735,7 +744,7 @@ export default function ReleaseDetailLayout() {
   const sectionTabs: TabItem[] = [
     { id: "overview", label: t("entity.page.navOverview"), icon: <BookOpen className="w-3.5 h-3.5" strokeWidth={1.5} /> },
     { id: "mediums", label: t("release.detail.tabMediums"), badge: media.length, icon: <Disc className="w-3.5 h-3.5" strokeWidth={1.5} /> },
-    { id: "credits", label: t("release.detail.tabCredits"), badge: releaseStaffLoaded ? releaseStaffCount : undefined, icon: <Users className="w-3.5 h-3.5" strokeWidth={1.5} /> },
+    { id: "credits", label: t("release.detail.tabCredits"), badge: activeAsOf || (releaseRels && !releaseRelError) ? releaseCredits.length : undefined, icon: <Users className="w-3.5 h-3.5" strokeWidth={1.5} /> },
     { id: "relations", label: t("entity.page.navRelations"), badge: aggregateCount === null ? undefined : aggregateCount + expressionIds.length + extraReleaseRelations.length, icon: <Network className="w-3.5 h-3.5" strokeWidth={1.5} /> },
     { id: "timeline", label: t("temporal.tabTitle"), badge: timelineEventCount && timelineEventCount > 0 ? timelineEventCount : undefined, icon: <Clock className="w-3.5 h-3.5" strokeWidth={1.5} /> },
     { id: "comments", label: t("entity.page.communityTitle"), badge: commentCount ?? undefined, icon: <MessageSquare className="w-3.5 h-3.5" strokeWidth={1.5} /> },
@@ -776,85 +785,6 @@ export default function ReleaseDetailLayout() {
   const catalogNo = attrText(attrs.catalog_number);
   const barcode = attrText(attrs.barcode);
   const editionDate = attrText(attrs.edition_date);
-  // 发行主体是实体引用：字符串形态存的是 id，必须解析成标题——直出 UUID 在页面上
-  // 既是天书，又掩盖了"引用已失效"这件事（线上实测该 id 在 resolve 上已 404）。
-  const publisher = attrs.publisher;
-  const publisherId =
-    typeof publisher === "string" ? publisher : attrText((publisher as any)?.id);
-  const publisherName = typeof publisher === "string" ? "" : localizedText((publisher as any)?.name, locale);
-  const operatorVal = attrs.operator;
-  const operatorId =
-    typeof operatorVal === "string" ? operatorVal : attrText((operatorVal as any)?.id);
-  const operatorName = typeof operatorVal === "string" ? "" : localizedText((operatorVal as any)?.name, locale);
-
-  const centerReleaseId = release.id || releaseId;
-  const publisherEntries = (() => {
-    if (activeAsOf) {
-      return (activeAsOf.publishers || []).map((p) => ({
-        id: p.agent_id,
-        name: p.title || "",
-        role: p.credit_role || p.role || "",
-        region: p.region || "",
-        span: p.valid_from || p.valid_to ? `[${p.valid_from || "?"}..${p.valid_to || t("temporal.presentOpenEnd")})` : "",
-      }));
-    }
-    const list: { id: string; name: string; role?: string; region?: string; span?: string }[] = [];
-    const seen = new Set<string>();
-    for (const rel of releaseRelItems) {
-      if (rel.type === "published_by" && rel.source_id === centerReleaseId && rel.target_id) {
-        seen.add(rel.target_id);
-        const peer = releaseRelEntities[rel.target_id];
-        const a = (rel.attributes || {}) as Record<string, any>;
-        const vf = attrText(a.valid_from || a.begin_date);
-        const vt = attrText(a.valid_to || a.end_date);
-        list.push({
-          id: rel.target_id,
-          name: peer ? entityTitle(peer, locale, titleOrder) : "",
-          role: attrText(a.credit_role || a.role),
-          region: attrText(a.region),
-          span: vf || vt ? `[${vf || "?"}..${vt || t("temporal.presentOpenEnd")})` : "",
-        });
-      }
-    }
-    if ((publisherId || publisherName) && (!publisherId || !seen.has(publisherId))) {
-      list.push({ id: publisherId, name: publisherName });
-    }
-    return list;
-  })();
-
-  const operatorEntries = (() => {
-    if (activeAsOf) {
-      return (activeAsOf.operators || []).map((p) => ({
-        id: p.agent_id,
-        name: p.title || "",
-        role: p.credit_role || p.role || "",
-        region: p.region || "",
-        span: p.valid_from || p.valid_to ? `[${p.valid_from || "?"}..${p.valid_to || t("temporal.presentOpenEnd")})` : "",
-      }));
-    }
-    const list: { id: string; name: string; role?: string; region?: string; span?: string }[] = [];
-    const seen = new Set<string>();
-    for (const rel of releaseRelItems) {
-      if (rel.type === "operated_by" && rel.source_id === centerReleaseId && rel.target_id) {
-        seen.add(rel.target_id);
-        const peer = releaseRelEntities[rel.target_id];
-        const a = (rel.attributes || {}) as Record<string, any>;
-        const vf = attrText(a.valid_from || a.begin_date);
-        const vt = attrText(a.valid_to || a.end_date);
-        list.push({
-          id: rel.target_id,
-          name: peer ? entityTitle(peer, locale, titleOrder) : "",
-          role: attrText(a.credit_role || a.role),
-          region: attrText(a.region),
-          span: vf || vt ? `[${vf || "?"}..${vt || t("temporal.presentOpenEnd")})` : "",
-        });
-      }
-    }
-    if ((operatorId || operatorName) && (!operatorId || !seen.has(operatorId))) {
-      list.push({ id: operatorId, name: operatorName });
-    }
-    return list;
-  })();
   const attachments = attrList(attrs.attachments);
   const storeBonuses = attrList(attrs.store_bonuses);
   const events = attrList(attrs.events);
@@ -955,8 +885,6 @@ export default function ReleaseDetailLayout() {
     "catalog_number",
     "barcode",
     "edition_date",
-    "publisher",
-    "operator",
     "attachments",
     "store_bonuses",
     "events",
@@ -1216,71 +1144,33 @@ export default function ReleaseDetailLayout() {
                 {language && <div className="flex gap-1"><dt>{t("release.detail.languageLabel")}</dt><dd className="text-text-body">{language}</dd></div>}
                 {channelLabel && <div className="flex gap-1"><dt>{t("release.detail.channelLabel")}</dt><dd className="text-text-body">{channelLabel}</dd></div>}
                 {editionDate && <div className="flex gap-1"><dt>{t("release.detail.dateLabel")}</dt><dd className="text-text-body">{editionDate}</dd></div>}
-                {(publisherEntries.length > 0 || (activeAsOf && activeAsOf.publisher_state !== "confirmed")) && (
-                <div className="flex gap-1">
-                  <dt>{t("release.detail.publisherLabel")}</dt>
-                  <dd className="text-text-body flex flex-wrap items-center gap-1.5">
-                    {publisherEntries.length > 0
-                      ? publisherEntries.map((pub, idx) => (
-                          <span key={(pub.id || pub.name) + "-" + idx} className="inline-flex items-center gap-1">
-                            {idx > 0 && <span className="text-text-faint">/</span>}
-                            {pub.name ? (
-                              pub.id ? (
-                                <Link href={`/catalog/${pub.id}`} className="text-primary hover:underline">
-                                  {pub.name}
-                                </Link>
-                              ) : (
-                                <span>{pub.name}</span>
-                              )
-                            ) : (
-                              <EntityLink id={pub.id} fallback={t("release.detail.publisherUnknown")} />
-                            )}
-                            {pub.role && <span className="text-[10px] text-text-muted">({pub.role})</span>}
-                            {pub.region && <span className="text-[10px] text-text-muted">[{pub.region}]</span>}
-                            {pub.span && <span className="text-[10px] text-text-faint">{pub.span}</span>}
-                          </span>
-                        ))
-                      : (
-                        <span className="text-text-muted">
-                          {activeAsOf?.publisher_state === "disputed" ? t("temporal.stateDisputed") : t("temporal.stateUnknown")}
-                        </span>
-                      )}
-                  </dd>
-                </div>
-              )}
-                {(operatorEntries.length > 0 || (activeAsOf && activeAsOf.operator_state !== "confirmed")) && (
-                <div className="flex gap-1">
-                  <dt>{t("temporal.fieldOperators")}:</dt>
-                  <dd className="text-text-body flex flex-wrap items-center gap-1.5">
-                    {operatorEntries.length > 0
-                      ? operatorEntries.map((op, idx) => (
-                          <span key={(op.id || op.name) + "-" + idx} className="inline-flex items-center gap-1">
-                            {idx > 0 && <span className="text-text-faint">/</span>}
-                            {op.name ? (
-                              op.id ? (
-                                <Link href={`/catalog/${op.id}`} className="text-primary hover:underline">
-                                  {op.name}
-                                </Link>
-                              ) : (
-                                <span>{op.name}</span>
-                              )
-                            ) : (
-                              <EntityLink id={op.id} fallback={t("temporal.stateUnknown")} />
-                            )}
-                            {op.role && <span className="text-[10px] text-text-muted">({op.role})</span>}
-                            {op.region && <span className="text-[10px] text-text-muted">[{op.region}]</span>}
-                            {op.span && <span className="text-[10px] text-text-faint">{op.span}</span>}
-                          </span>
-                        ))
-                      : (
-                        <span className="text-text-muted">
-                          {activeAsOf?.operator_state === "disputed" ? t("temporal.stateDisputed") : t("temporal.stateUnknown")}
-                        </span>
-                      )}
-                  </dd>
-                </div>
-              )}
+                {responsibilities.map(({ type, facts }) => {
+                  const publisher = type === "published_by";
+                  const state = activeAsOf ? (publisher ? activeAsOf.publisher_state : activeAsOf.operator_state) : "confirmed";
+                  if (facts.length === 0 && state === "confirmed") return null;
+                  return (
+                    <div key={type} className="flex gap-1">
+                      <dt className="shrink-0">
+                        {dynamicDefs?.relations?.[type]
+                          ? getRelationName(dynamicDefs, type, true, locale, relationshipRules)
+                          : publisher ? t("release.detail.publisherLabel") : t("temporal.fieldOperators")}
+                      </dt>
+                      <dd>
+                        <ReleaseAgentFacts facts={facts} state={state} defs={dynamicDefs}
+                          unknownLabel={publisher ? t("release.detail.publisherUnknown") : undefined} />
+                      </dd>
+                    </div>
+                  );
+                })}
               </dl>
+              {!activeAsOf && releaseRelError && (
+                <p role="alert" className="flex gap-2 text-xs text-warn">
+                  {t("editor.relation.loadFailed")}
+                  <button type="button" className="text-primary hover:underline" onClick={() => setRelationRetry((n) => n + 1)}>
+                    {t("catalog.retry")}
+                  </button>
+                </p>
+              )}
               {(release.subjects || []).length > 1 && (
                 <div className="flex flex-wrap items-center gap-1.5 pt-1">
                   <Layers className="w-3 h-3 text-primary" strokeWidth={1.5} />
@@ -1402,7 +1292,7 @@ export default function ReleaseDetailLayout() {
             relations={overviewReleaseRelations}
             entities={effectiveReleaseRelEntities}
             groupOrder={releaseRelationGroupOrder}
-            truncated={releaseRelTruncated}
+            truncated={!activeAsOf && releaseRels?.truncated}
             onOpenGraph={() => {
               setReleaseRelView("graph");
               selectSection("relations");
@@ -1613,18 +1503,14 @@ export default function ReleaseDetailLayout() {
 
         <div role="tabpanel" id="panel-credits" aria-labelledby="tab-credits" hidden={activeSection !== "credits"} className="space-y-4">
 
-        {(releaseStaffLoaded ? releaseStaffCount > 0 : true) && (
-          <section className="space-y-3" aria-label={t("work.detail.staffAndCharacters")}>
-            {releaseStaffCount > 0 && (
+          {releaseCredits.length > 0 ? (
+            <section className="space-y-3" aria-label={t("work.detail.staffAndCharacters")}>
               <SectionTitle icon={<Users className="w-4 h-4 text-primary" strokeWidth={1.5} />}>
                 {t("work.detail.staffAndCharacters")}
               </SectionTitle>
-            )}
-            <EntityStaffSection entityId={releaseId} onCount={handleReleaseStaffCount} />
-          </section>
-        )}
-
-                {releaseStaffLoaded && releaseStaffCount === 0 && <EmptyPanel />}
+              <StaffCharacterSection credits={releaseCredits} />
+            </section>
+          ) : (activeAsOf || (releaseRels && !releaseRelError)) && <EmptyPanel />}
         </div>
 
         <div role="tabpanel" id="panel-relations" aria-labelledby="tab-relations" hidden={activeSection !== "relations"} className="space-y-4">

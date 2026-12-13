@@ -359,13 +359,12 @@ func TestPostgresTemporalTimelineAsOfCompareAndAssetRetention(t *testing.T) {
 	relJP := f.save(Entity{
 		Kind:     "release",
 		Title:    "ブルーアーカイブ（日本版）",
-		Subjects: []Subject{{WorkID: work.ID}},
+		Subjects: []Subject{{WorkID: work.ID, Role: "primary", Position: 1}},
 		Attributes: map[string]any{
 			"edition_date":   "2021-02-04",
 			"country":        "JP",
 			"platform":       "ios/android",
 			"release_status": "operating",
-			"publisher":      pubJP.ID,
 			"attribute_history": []any{
 				map[string]any{"field": "release_status", "value": "testing", "valid_from": "2020-08-06", "valid_to": "2020-08-13"},
 				map[string]any{"field": "release_status", "value": "operating", "valid_from": "2021-02-04"},
@@ -375,6 +374,14 @@ func TestPostgresTemporalTimelineAsOfCompareAndAssetRetention(t *testing.T) {
 			},
 		},
 	})
+	// 未单独标注时间的发行关系应从发行日开始生效。
+	publisher, err := f.s.SaveRelation(ctx, RelationEdit{
+		Relation: Relation{Type: "published_by", SourceID: relJP.ID, TargetID: pubJP.ID},
+		EditNote: "publisher", Sources: fixtureSources(),
+	}, f.u)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.s.SaveRelation(ctx, RelationEdit{
 		Relation: Relation{Type: "developed_by", SourceID: work.ID, TargetID: dev.ID, Attributes: map[string]any{"valid_from": "2020-02-14"}},
 		EditNote: "dev", Sources: fixtureSources(),
@@ -406,6 +413,12 @@ func TestPostgresTemporalTimelineAsOfCompareAndAssetRetention(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, snap := range []EntityAsOfResponse{cmp.FromSnapshot, cmp.ToSnapshot} {
+		if len(snap.Publishers) != 1 || snap.Publishers[0].AgentID != pubJP.ID || snap.Publishers[0].RelationID != publisher.ID ||
+			snap.Publishers[0].SourceOrigin != "relation" || snap.Publishers[0].ValidFrom != "2021-02-04" {
+			t.Fatalf("publisher must come from the dated release relation, got %+v", snap.Publishers)
+		}
+	}
 	if len(cmp.FromSnapshot.Operators) != 1 || cmp.FromSnapshot.Operators[0].AgentID != opOld.ID {
 		t.Fatalf("expected opOld in 2021-06-01 snapshot, got %+v", cmp.FromSnapshot.Operators)
 	}
@@ -433,7 +446,7 @@ func TestPostgresTemporalTimelineAsOfCompareAndAssetRetention(t *testing.T) {
 	relWithOldCover := f.save(Entity{
 		Kind:     "release",
 		Title:    "ブルーアーカイブ（グローバル版）",
-		Subjects: []Subject{{WorkID: work.ID}},
+		Subjects: []Subject{{WorkID: work.ID, Role: "primary", Position: 1}},
 		Pictures: PicturesJSON{{URL: "/api/storage/assets/" + overwrittenAsset + "/content", AssetID: overwrittenAsset, Role: "cover_art"}},
 	})
 	relWithOldCover.Pictures = PicturesJSON{{URL: "https://example.test/new-global-cover.jpg", Role: "cover_art"}}
@@ -479,8 +492,8 @@ func TestUniversalNonPictureTemporalReconstructionAndCompare(t *testing.T) {
 			},
 		},
 		ExternalLinks: []ExternalLink{
-			{Kind: "website", URL: "https://legacy.bungie.example", ValidFrom: "1997-01-01", ValidTo: "2007-10-05"},
-			{Kind: "website", URL: "https://www.bungie.net", ValidFrom: "2007-10-05"},
+			{Kind: "official_website", URL: "https://legacy.bungie.example", ValidFrom: "1997-01-01", ValidTo: "2007-10-05"},
+			{Kind: "official_website", URL: "https://www.bungie.net", ValidFrom: "2007-10-05"},
 		},
 	})
 	if _, err := f.s.SaveRelation(ctx, RelationEdit{

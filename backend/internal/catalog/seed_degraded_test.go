@@ -27,14 +27,14 @@ func TestPostgresStartupSeedMergeToleratesDanglingReferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := v.Document
+	old := withReleaseTestReference(v.Document)
 	delete(old.Fields, "air_date")
 	delete(old.Templates, "content_unit_default")
 	f.publish(old, v.ETag)
 
-	// 事故形态的脏数据：attributes.publisher 指向的那一行已经不存在。
-	gone := f.save(Entity{Kind: "agent", Title: "已被删除的发行主体"})
-	f.save(Entity{Kind: "release", Title: "悬挂引用发行版", Attributes: map[string]any{"publisher": gone.ID}})
+	// 事故形态的脏数据：attributes.fixture_store 指向的那一行已经不存在。
+	gone := f.save(Entity{Kind: "agent", Title: "已被删除的销售店铺"})
+	f.save(Entity{Kind: "release", Title: "悬挂引用发行版", Attributes: map[string]any{"fixture_store": gone.ID}})
 	if _, err = f.s.DB.ExecContext(ctx, "DELETE FROM catalog.entities WHERE id=$1", gone.ID); err != nil {
 		t.Fatal(err)
 	}

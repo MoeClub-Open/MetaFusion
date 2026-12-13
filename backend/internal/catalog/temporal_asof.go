@@ -438,7 +438,7 @@ func reconstructAttributesAt(defs Definitions, e Entity, at string, scope Timeli
 				continue
 			}
 			code := strings.TrimSpace(attrString(m, "field"))
-			if code == "" || nonHistoryMetaFields[code] || code == "publisher" || code == "operator" {
+			if code == "" || nonHistoryMetaFields[code] {
 				continue
 			}
 			targetField, exists := defs.Fields[code]
@@ -570,7 +570,7 @@ func reconstructAttributesAt(defs Definitions, e Entity, at string, scope Timeli
 		if _, handled := histByField[k]; handled {
 			continue
 		}
-		if nonHistoryMetaFields[k] || k == "publisher" || k == "operator" {
+		if _, defined := defs.Fields[k]; !defined || nonHistoryMetaFields[k] {
 			continue
 		}
 		v := e.Attributes[k]
@@ -779,6 +779,38 @@ func (s *Store) EntityAsOf(ctx context.Context, id string, q TemporalAsOfQuery, 
 	return res, tx.Commit()
 }
 
+func relationTemporalBounds(attrs map[string]any) temporalBounds {
+	return temporalBounds{
+		ValidFrom:     attrString(attrs, "valid_from"),
+		ValidTo:       attrString(attrs, "valid_to"),
+		BeginDate:     attrString(attrs, "begin_date"),
+		EndDate:       attrString(attrs, "end_date"),
+		Ended:         attrBool(attrs, "ended"),
+		DatePrecision: attrString(attrs, "date_precision"),
+		EarliestDate:  attrString(attrs, "earliest_date"),
+		LatestDate:    attrString(attrs, "latest_date"),
+	}
+}
+
+// 职责投影与语义关系列表共用作用域和时间规则，避免同一关系在两个入口显示不一致。
+func releaseRoleScopeAndBounds(release Entity, attrs map[string]any, scope TimelineScope) (TimelineScope, temporalBounds, bool) {
+	effective := TimelineScope{
+		Region:    firstNonEmpty(attrString(attrs, "region"), attrString(release.Attributes, "country")),
+		Platform:  firstNonEmpty(attrString(attrs, "platform"), attrString(release.Attributes, "platform")),
+		ReleaseID: release.ID,
+	}
+	if scoped := attrString(attrs, "scoped_release"); scoped != "" && scoped != release.ID {
+		return effective, temporalBounds{}, false
+	}
+	b := relationTemporalBounds(attrs)
+	// 只有完全未标注时段且未终止的发行职责才默认从发行日开始。
+	if b.ValidFrom == "" && b.BeginDate == "" && b.EarliestDate == "" && b.LatestDate == "" && !b.Ended && b.ValidTo == "" && b.EndDate == "" {
+		b.ValidFrom = attrString(release.Attributes, "edition_date")
+	}
+	ok, _ := scoreFactScope(effective.Region, effective.Platform, effective.ReleaseID, scope)
+	return effective, b, ok
+}
+
 func (s *Store) entityAsOfTx(ctx context.Context, tx *sql.Tx, entityID string, q TemporalAsOfQuery, u *User) (EntityAsOfResponse, error) {
 	defs, err := definitions(ctx, tx)
 	if err != nil {
@@ -814,13 +846,8 @@ func (s *Store) entityAsOfTx(ctx context.Context, tx *sql.Tx, entityID string, q
 			if r.State != "active" {
 				continue
 			}
-			if scope.ReleaseID != "" && r.ID != scope.ReleaseID {
-				continue
-			}
-			if scope.Region != "" && !matchesTokenScope(attrString(r.Attributes, "country"), scope.Region) {
-				continue
-			}
-			if scope.Platform != "" && !matchesTokenScope(attrString(r.Attributes, "platform"), scope.Platform) {
+			// 发行版可通用于多个地区或平台，具体职责仍由关系自身的作用域筛选。
+			if ok, _ := scoreFactScope(attrString(r.Attributes, "country"), attrString(r.Attributes, "platform"), r.ID, scope); !ok {
 				continue
 			}
 			releases = append(releases, r)
@@ -856,14 +883,7 @@ func (s *Store) entityAsOfTx(ctx context.Context, tx *sql.Tx, entityID string, q
 	releaseRelations := map[string][]Relation{}
 	allRelRowIDs := []string{}
 	agentIDs := []string{}
-	for _, r := range releases {
-		if p := validUUIDOrEmpty(attrString(r.Attributes, "publisher")); p != "" {
-			agentIDs = append(agentIDs, p)
-		}
-		if op := validUUIDOrEmpty(attrString(r.Attributes, "operator")); op != "" {
-			agentIDs = append(agentIDs, op)
-		}
-	}
+	var roleRefSites []refSite
 	if len(relOwnerIDs) > 0 {
 		rRows, err := tx.QueryContext(ctx,
 			"SELECT document FROM catalog.relations WHERE source_id = ANY($1::uuid[]) AND type IN ('published_by', 'operated_by') ORDER BY coalesce((document->>'position')::int, 0) ASC, id ASC",
@@ -885,6 +905,11 @@ func (s *Store) entityAsOfTx(ctx context.Context, tx *sql.Tx, entityID string, q
 			releaseRelations[rel.SourceID] = append(releaseRelations[rel.SourceID], rel)
 			allRelRowIDs = append(allRelRowIDs, rel.ID)
 			agentIDs = append(agentIDs, rel.TargetID)
+			for _, site := range defs.Document.relationRefSites(rel) {
+				if site.kind == kindRelationAttribute {
+					roleRefSites = append(roleRefSites, site)
+				}
+			}
 		}
 		if err := rRows.Err(); err != nil {
 			rRows.Close()
@@ -901,6 +926,13 @@ func (s *Store) entityAsOfTx(ctx context.Context, tx *sql.Tx, entityID string, q
 	if err != nil {
 		return EntityAsOfResponse{}, err
 	}
+
+	// 与语义关系视图一致，关联到不可见实体的限定条件不能通过职责列表泄漏。
+	roleRefCache := relationshipReferenceCache{entities: map[string]Entity{}, known: map[string]bool{}}
+	if err := roleRefCache.load(ctx, tx, roleRefSites, u); err != nil {
+		return EntityAsOfResponse{}, err
+	}
+	var releaseAttrRefs []string
 
 	buildPicCandidates := func(owners ...Entity) []pictureCandidate {
 		out := []pictureCandidate{}
@@ -960,14 +992,9 @@ func (s *Store) entityAsOfTx(ctx context.Context, tx *sql.Tx, entityID string, q
 		}
 
 		edDate := attrString(rel.Attributes, "edition_date")
-		releaseStarted := temporalExcluded
-		if edDate != "" {
-			releaseStarted = evalTemporalBounds(temporalBounds{ValidFrom: edDate}, at)
-		}
 
-		evalRoleAgents := func(relType, attrKey, fieldName string) ([]TemporalAgentFact, string) {
+		evalRoleAgents := func(relType, fieldName string) ([]TemporalAgentFact, string) {
 			rels := releaseRelations[rel.ID]
-			hasTypedRels := false
 			confirmed := []TemporalAgentFact{}
 			disputedFacts := []TemporalAgentFact{}
 			for _, edge := range rels {
@@ -978,25 +1005,13 @@ func (s *Store) entityAsOfTx(ctx context.Context, tx *sql.Tx, entityID string, q
 				if !vis {
 					continue
 				}
-				hasTypedRels = true
-				eReg := firstNonEmpty(attrString(edge.Attributes, "region"), attrString(rel.Attributes, "country"))
-				ePlat := firstNonEmpty(attrString(edge.Attributes, "platform"), attrString(rel.Attributes, "platform"))
-				eChan := firstNonEmpty(attrString(edge.Attributes, "channel"), attrString(rel.Attributes, "channel"))
-				if okS, _ := scoreFactScope(eReg, ePlat, rel.ID, scope); !okS {
+				rule, ok := defs.Document.Relations[edge.Type]
+				if !ok || defs.Document.attributes(rule.Fields, edge.Attributes, roleRefCache.validate, true) != nil {
 					continue
 				}
-				b := temporalBounds{
-					ValidFrom:     attrString(edge.Attributes, "valid_from"),
-					ValidTo:       attrString(edge.Attributes, "valid_to"),
-					BeginDate:     attrString(edge.Attributes, "begin_date"),
-					EndDate:       attrString(edge.Attributes, "end_date"),
-					Ended:         attrBool(edge.Attributes, "ended"),
-					DatePrecision: attrString(edge.Attributes, "date_precision"),
-					EarliestDate:  attrString(edge.Attributes, "earliest_date"),
-					LatestDate:    attrString(edge.Attributes, "latest_date"),
-				}
-				if b.ValidFrom == "" && b.BeginDate == "" && b.EarliestDate == "" && edDate != "" && !b.Ended && b.ValidTo == "" && b.EndDate == "" {
-					b.ValidFrom = edDate
+				effective, b, ok := releaseRoleScopeAndBounds(rel, edge.Attributes, scope)
+				if !ok {
+					continue
 				}
 				var recPtr *time.Time
 				if ts, exists := relRecTimes[edge.ID]; exists {
@@ -1010,11 +1025,16 @@ func (s *Store) entityAsOfTx(ctx context.Context, tx *sql.Tx, entityID string, q
 					SourceOrigin:  "relation",
 					Role:          attrString(edge.Attributes, "role"),
 					CreditRole:    attrString(edge.Attributes, "credit_role"),
-					Region:        eReg,
-					Platform:      ePlat,
-					Channel:       eChan,
-					ValidFrom:     firstNonEmpty(b.ValidFrom, b.BeginDate),
-					ValidTo:       firstNonEmpty(b.ValidTo, b.EndDate),
+					Region:        effective.Region,
+					Platform:      effective.Platform,
+					Channel:       firstNonEmpty(attrString(edge.Attributes, "channel"), attrString(rel.Attributes, "channel")),
+					ValidFrom:     b.ValidFrom,
+					ValidTo:       b.ValidTo,
+					BeginDate:     b.BeginDate,
+					EndDate:       b.EndDate,
+					Ended:         b.Ended,
+					EarliestDate:  b.EarliestDate,
+					LatestDate:    b.LatestDate,
 					DatePrecision: b.DatePrecision,
 					RecordedAt:    recPtr,
 				}
@@ -1033,38 +1053,12 @@ func (s *Store) entityAsOfTx(ctx context.Context, tx *sql.Tx, entityID string, q
 				unknown = append(unknown, fieldName)
 				return append(confirmed, disputedFacts...), "disputed"
 			}
-			if !hasTypedRels {
-				if aid := validUUIDOrEmpty(attrString(rel.Attributes, attrKey)); aid != "" {
-					if agSummary, vis := visAgents[aid]; vis {
-						if releaseStarted == temporalConfirmed {
-							var recPtr *time.Time
-							if !rel.UpdatedAt.IsZero() {
-								tCopy := rel.UpdatedAt.UTC()
-								recPtr = &tCopy
-							}
-							return []TemporalAgentFact{{
-								AgentID:      aid,
-								Title:        agSummary.Title,
-								SourceOrigin: "attribute",
-								Region:       attrString(rel.Attributes, "country"),
-								Platform:     attrString(rel.Attributes, "platform"),
-								Channel:      attrString(rel.Attributes, "channel"),
-								ValidFrom:    edDate,
-								RecordedAt:   recPtr,
-							}}, "confirmed"
-						}
-						if releaseStarted == temporalDisputed {
-							disputed = append(disputed, fieldName)
-						}
-					}
-				}
-			}
 			unknown = append(unknown, fieldName)
 			return []TemporalAgentFact{}, "unknown"
 		}
 
-		pubs, pubState := evalRoleAgents("published_by", "publisher", "publishers")
-		ops, opState := evalRoleAgents("operated_by", "operator", "operators")
+		pubs, pubState := evalRoleAgents("published_by", "publishers")
+		ops, opState := evalRoleAgents("operated_by", "operators")
 
 		picCands := buildPicCandidates(rel)
 		if subject.Kind == "work" {
@@ -1097,7 +1091,7 @@ func (s *Store) entityAsOfTx(ctx context.Context, tx *sql.Tx, entityID string, q
 		}
 		unknown = append(unknown, relAttrUnknown...)
 		disputed = append(disputed, relAttrDisputed...)
-		agentIDs = append(agentIDs, relAttrRefs...)
+		releaseAttrRefs = append(releaseAttrRefs, relAttrRefs...)
 
 		relLinks, relLinkUnknown, relLinkDisputed := reconstructExternalLinksAt(rel, at, rScope, linkRecTimes)
 		unknown = append(unknown, relLinkUnknown...)
@@ -1153,7 +1147,9 @@ func (s *Store) entityAsOfTx(ctx context.Context, tx *sql.Tx, entityID string, q
 	}
 
 	allOwners := []Entity{subject}
-	allOwners = append(allOwners, releases...)
+	if subject.Kind == "work" {
+		allOwners = append(allOwners, releases...)
+	}
 	allPicCands := buildPicCandidates(allOwners...)
 	subjectPicCands := buildPicCandidates(subject)
 	if scope.ReleaseID != "" {
@@ -1187,78 +1183,45 @@ func (s *Store) entityAsOfTx(ctx context.Context, tx *sql.Tx, entityID string, q
 	topOpState := "unknown"
 	topStatus := ""
 	topStatusState := "unknown"
-	if subject.Kind == "release" && len(relViews) == 1 {
-		rv := relViews[0]
-		topPubs, topPubState = rv.Publishers, rv.PublisherState
-		topOps, topOpState = rv.Operators, rv.OperatorState
-		topStatus, topStatusState = rv.ReleaseStatus, rv.StatusState
-	} else if subject.Kind == "work" {
-		seenPub, seenOp := map[string]bool{}, map[string]bool{}
+	if subject.Kind == "release" || subject.Kind == "work" {
+		// 一条职责关系对应一个事实。同一主体可同时承担不同渠道、职衔或发行版的职责。
 		for _, rv := range relViews {
-			for _, p := range rv.Publishers {
-				k := p.AgentID + "|" + p.Region + "|" + p.Platform + "|" + p.ValidFrom
-				if !seenPub[k] {
-					seenPub[k] = true
-					topPubs = append(topPubs, p)
-				}
+			topPubs = append(topPubs, rv.Publishers...)
+			topOps = append(topOps, rv.Operators...)
+			if rv.PublisherState == "disputed" || (topPubState == "unknown" && rv.PublisherState == "confirmed") {
+				topPubState = rv.PublisherState
 			}
-			for _, op := range rv.Operators {
-				k := op.AgentID + "|" + op.Region + "|" + op.Platform + "|" + op.ValidFrom
-				if !seenOp[k] {
-					seenOp[k] = true
-					topOps = append(topOps, op)
-				}
+			if rv.OperatorState == "disputed" || (topOpState == "unknown" && rv.OperatorState == "confirmed") {
+				topOpState = rv.OperatorState
 			}
 		}
-		if len(topPubs) > 0 {
-			topPubState = "confirmed"
-		} else {
-			topUnknown = append(topUnknown, "publishers")
+		recordState := func(field, state string) {
+			if state != "confirmed" {
+				topUnknown = append(topUnknown, field)
+			}
+			if state == "disputed" {
+				topDisputed = append(topDisputed, field)
+			}
 		}
-		if len(topOps) > 0 {
-			topOpState = "confirmed"
-		} else {
-			topUnknown = append(topUnknown, "operators")
-		}
+		recordState("publishers", topPubState)
+		recordState("operators", topOpState)
 		if len(relViews) == 1 {
-			topStatus = relViews[0].ReleaseStatus
-			topStatusState = relViews[0].StatusState
-			if topStatusState != "confirmed" {
-				topUnknown = append(topUnknown, "release_status")
-			}
-		}
-	}
-	if subject.Kind == "release" {
-		if topPubState != "confirmed" {
-			topUnknown = append(topUnknown, "publishers")
-		}
-		if topOpState != "confirmed" {
-			topUnknown = append(topUnknown, "operators")
-		}
-		if topStatusState != "confirmed" {
-			topUnknown = append(topUnknown, "release_status")
-		}
-		if topStatusState == "disputed" {
-			topDisputed = append(topDisputed, "release_status")
+			topStatus, topStatusState = relViews[0].ReleaseStatus, relViews[0].StatusState
+			recordState("release_status", topStatusState)
 		}
 	}
 
-	allSemanticLinks := []EntityLink{}
-	for offset := 0; len(allSemanticLinks) < 1000; {
-		linksPage, lErr := entityLinksFrom(ctx, tx, subject.ID, 200, offset, u, defs, relationshipFilters{
-			Direction:   "both",
-			Classes:     []string{"semantic"},
-			SubjectKind: subject.Kind,
-		})
-		if lErr != nil {
-			return EntityAsOfResponse{}, lErr
-		}
-		allSemanticLinks = append(allSemanticLinks, linksPage.Items...)
-		if !linksPage.HasMore || len(linksPage.Items) == 0 {
-			break
-		}
-		offset += len(linksPage.Items)
+	// 时间边界和作用域在下方判定。截取关系预览会漏掉排在末尾的有效事实。
+	links, err := entityLinksFrom(ctx, tx, subject.ID, 0, 0, u, defs, relationshipFilters{
+		Direction:   "both",
+		Classes:     []string{"semantic"},
+		SubjectKind: subject.Kind,
+		collectAll:  true,
+	})
+	if err != nil {
+		return EntityAsOfResponse{}, err
 	}
+	allSemanticLinks := links.Items
 
 	peerEndpointIDs := []string{subject.ID}
 	for _, l := range allSemanticLinks {
@@ -1272,6 +1235,24 @@ func (s *Store) entityAsOfTx(ctx context.Context, tx *sql.Tx, entityID string, q
 
 	activeRelations := []EntityLink{}
 	for _, link := range allSemanticLinks {
+		if link.RuleCode == "relation:published_by" || link.RuleCode == "relation:operated_by" {
+			_, b, ok := releaseRoleScopeAndBounds(peerEntities[link.SourceID], link.Attributes, scope)
+			if !ok {
+				continue
+			}
+			switch evalTemporalBounds(b, at) {
+			case temporalConfirmed:
+				activeRelations = append(activeRelations, link)
+			case temporalDisputed:
+				topDisputed = append(topDisputed, "relations."+link.RuleCode)
+				topUnknown = append(topUnknown, "relations."+link.RuleCode)
+			case temporalExcluded:
+				if b.ValidFrom == "" && b.BeginDate == "" && b.ValidTo == "" && b.EndDate == "" && b.EarliestDate == "" && b.LatestDate == "" {
+					topUnknown = append(topUnknown, "relations."+link.RuleCode)
+				}
+			}
+			continue
+		}
 		lReg := attrString(link.Attributes, "region")
 		lPlat := attrString(link.Attributes, "platform")
 		lRel := validUUIDOrEmpty(attrString(link.Attributes, "scoped_release"))
@@ -1281,16 +1262,7 @@ func (s *Store) entityAsOfTx(ctx context.Context, tx *sql.Tx, entityID string, q
 		if okS, _ := scoreFactScope(lReg, lPlat, lRel, scope); !okS {
 			continue
 		}
-		b := temporalBounds{
-			ValidFrom:     attrString(link.Attributes, "valid_from"),
-			ValidTo:       attrString(link.Attributes, "valid_to"),
-			BeginDate:     attrString(link.Attributes, "begin_date"),
-			EndDate:       attrString(link.Attributes, "end_date"),
-			Ended:         attrBool(link.Attributes, "ended"),
-			DatePrecision: attrString(link.Attributes, "date_precision"),
-			EarliestDate:  attrString(link.Attributes, "earliest_date"),
-			LatestDate:    attrString(link.Attributes, "latest_date"),
-		}
+		b := relationTemporalBounds(link.Attributes)
 		srcEnt := peerEntities[link.SourceID]
 		tgtEnt := peerEntities[link.TargetID]
 		hasExplicit := b.ValidFrom != "" || b.BeginDate != "" || b.ValidTo != "" || b.EndDate != "" || b.EarliestDate != "" || b.LatestDate != "" || b.Ended
@@ -1369,7 +1341,7 @@ func (s *Store) entityAsOfTx(ctx context.Context, tx *sql.Tx, entityID string, q
 	topDisputed = append(topDisputed, linkDisputed...)
 
 	summaryIDs := []string{subject.ID}
-	summaryIDs = append(summaryIDs, agentIDs...)
+	summaryIDs = append(summaryIDs, releaseAttrRefs...)
 	summaryIDs = append(summaryIDs, attrEntityRefs...)
 	for _, r := range releases {
 		summaryIDs = append(summaryIDs, r.ID)

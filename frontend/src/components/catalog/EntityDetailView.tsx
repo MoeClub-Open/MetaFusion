@@ -8,7 +8,7 @@ import { AdaptiveCover } from "@/components/common/AdaptiveCover";
 import { coverUrl, resolveCover } from "@/lib/cover";
 import { EntityCover } from "@/components/common/EntityCover";
 import { EntityPictureGallery } from "@/components/entity/EntityPictureGallery";
-import { HistoricalModeBanner } from "@/components/entity/EntityTemporalSnapshot";
+import { HistoricalModeBanner, ReleaseAgentFacts } from "@/components/entity/EntityTemporalSnapshot";
 import { EntityTemporalWorkspace } from "@/components/entity/EntityTemporalWorkspace";
 import { fetchEntityTimeline, type EntityAsOfResponse } from "@/lib/api/temporal";
 import FavoriteButton from "@/components/FavoriteButton";
@@ -1755,34 +1755,12 @@ export function EntityDetailView({ id }: { id: string }) {
                           </div>
                           <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             <div>
-                              <dt className="font-mono text-[10px] text-text-muted">{t("temporal.fieldPublishers")}</dt>
-                              <dd className="text-text-strong">
-                                {rv.publishers.length > 0
-                                  ? rv.publishers.map((p, pi) => (
-                                      <React.Fragment key={p.agent_id + "-" + pi}>
-                                        {pi > 0 && " / "}
-                                        <Link href={`/catalog/${p.agent_id}`} className="text-primary hover:underline">
-                                          {p.title || p.agent_id.slice(0, 8)}
-                                        </Link>
-                                      </React.Fragment>
-                                    ))
-                                  : t("temporal.stateUnknown")}
-                              </dd>
+                              <dt className="font-mono text-[10px] text-text-muted">{getRelationName(defs, "published_by", true, locale, relationshipRules)}</dt>
+                              <dd><ReleaseAgentFacts facts={rv.publishers} state={rv.publisher_state} defs={defs} /></dd>
                             </div>
                             <div>
-                              <dt className="font-mono text-[10px] text-text-muted">{t("temporal.fieldOperators")}</dt>
-                              <dd className="text-text-strong">
-                                {rv.operators.length > 0
-                                  ? rv.operators.map((p, pi) => (
-                                      <React.Fragment key={p.agent_id + "-" + pi}>
-                                        {pi > 0 && " / "}
-                                        <Link href={`/catalog/${p.agent_id}`} className="text-primary hover:underline">
-                                          {p.title || p.agent_id.slice(0, 8)}
-                                        </Link>
-                                      </React.Fragment>
-                                    ))
-                                  : t("temporal.stateUnknown")}
-                              </dd>
+                              <dt className="font-mono text-[10px] text-text-muted">{getRelationName(defs, "operated_by", true, locale, relationshipRules)}</dt>
+                              <dd><ReleaseAgentFacts facts={rv.operators} state={rv.operator_state} defs={defs} /></dd>
                             </div>
                           </dl>
                         </Card>

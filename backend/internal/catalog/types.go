@@ -500,7 +500,7 @@ type TimelineResponse struct {
 type TemporalAgentFact struct {
 	AgentID       string     `json:"agent_id"`
 	Title         string     `json:"title"`
-	RelationID    string     `json:"relation_id,omitempty"`
+	RelationID    string     `json:"relation_id"`
 	SourceOrigin  string     `json:"source_origin"`
 	Role          string     `json:"role,omitempty"`
 	CreditRole    string     `json:"credit_role,omitempty"`
@@ -509,6 +509,11 @@ type TemporalAgentFact struct {
 	Channel       string     `json:"channel,omitempty"`
 	ValidFrom     string     `json:"valid_from,omitempty"`
 	ValidTo       string     `json:"valid_to,omitempty"`
+	BeginDate     string     `json:"begin_date,omitempty"`
+	EndDate       string     `json:"end_date,omitempty"`
+	Ended         bool       `json:"ended,omitempty"`
+	EarliestDate  string     `json:"earliest_date,omitempty"`
+	LatestDate    string     `json:"latest_date,omitempty"`
 	DatePrecision string     `json:"date_precision,omitempty"`
 	RecordedAt    *time.Time `json:"recorded_at,omitempty"`
 }

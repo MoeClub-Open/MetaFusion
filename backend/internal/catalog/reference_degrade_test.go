@@ -32,9 +32,8 @@ func resolveOnce(t *testing.T, eng *gin.Engine, id string) (int, string) {
 	return w.Code, w.Body.String()
 }
 
-// 发行版"出版厂牌"这类实体引用在 DTO 里只是一串 id（attributes.publisher 是纯字符串），
-// 展示名只能由前端拿 /resolve 换。因此这条端点在引用失效时必须回 404 not_found，
-// 而不是 200 + 空题名：前端据此显示可读占位（未知厂牌），而不是把裸 UUID 印在页面上。
+// 动态实体引用在 DTO 里只携带 id，前端通过 /resolve 取展示名。
+// 引用失效时必须回 404 not_found，让前端显示可读占位，避免裸 UUID 出现在页面上。
 //
 // 真库用例（无 MF_V2_TEST_DSN 时跳过）：删/合并是状态跃迁而不是删行，走真 Lifecycle。
 func TestResolveDanglingReferenceOnPostgres(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 // packaging 与 scope 问题一起吞掉，本用例在旧口径下 Issues 为空。
 func TestPostgresImpactStillBlocksNonDanglingIssuesBesideDangling(t *testing.T) {
 	f := newFixture(t)
+	f.publishReleaseTestReference()
 	ctx := context.Background()
 	exec := func(q string, args ...any) {
 		t.Helper()
@@ -19,9 +20,9 @@ func TestPostgresImpactStillBlocksNonDanglingIssuesBesideDangling(t *testing.T) 
 		}
 	}
 
-	gone := f.save(Entity{Kind: "agent", Title: "将被删除的发行主体"})
-	damaged := f.save(Entity{Kind: "release", Title: "悬挂旁另有问题的发行版", Attributes: map[string]any{"publisher": gone.ID, "packaging": "standard"}})
-	// packaging 在 release 类型字段序里排在 publisher 之后：旧口径先撞悬挂即整实体跳过。
+	gone := f.save(Entity{Kind: "agent", Title: "将被删除的销售店铺"})
+	damaged := f.save(Entity{Kind: "release", Title: "悬挂旁另有问题的发行版", Attributes: map[string]any{"fixture_store": gone.ID, "packaging": "standard"}})
+	// packaging 在 release 类型字段序里排在 fixture_store 之后：旧口径先撞悬挂即整实体跳过。
 	exec("DELETE FROM catalog.entities WHERE id=$1", gone.ID)
 	exec("UPDATE catalog.entities SET document = jsonb_set(document, '{attributes,packaging}', to_jsonb('nope'::text)) WHERE id=$1", damaged.ID)
 

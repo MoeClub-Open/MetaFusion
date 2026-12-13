@@ -330,7 +330,10 @@ func (d Definitions) Validate() error {
 		}
 	}
 	for code, f := range d.Fields {
-		if !codePattern.MatchString(code) || reserved[code] {
+		// 发行、运营主体及其有效期只由关系记录。禁止重新发布同义顶层字段，
+		// 不限制嵌套对象里的同名键，也不改动已归档的定义文档。
+		if !codePattern.MatchString(code) || reserved[code] ||
+			code == "publisher" || code == "operator" || code == "published_by" || code == "operated_by" {
 			return fmt.Errorf("reserved_field: %s", code)
 		}
 		if e := d.validateField(f, 0); e != nil {

@@ -166,8 +166,6 @@ func Defaults() Definitions {
 		{"region", "text", names4("适用地区", "適用地區", "対象地域", "Applicable region")},
 		{"channel", "text", names4("渠道明细", "通路明細", "配信・販売チャネル", "Channel detail")},
 		{"effective_at", "date", names4("生效日期", "生效日期", "発効日", "Effective date")},
-		{"publisher", "entity", names4("发行主体", "發行主體", "発売元", "Publisher")},
-		{"operator", "entity", names4("运营主体", "營運主體", "運営元", "Operator")},
 		{"release_status", "enum", names4("发行状态", "發行狀態", "リリース状態", "Release status")},
 		{"scoped_release", "entity", names4("关联发行版", "關聯發行版", "対象リリース", "Scoped release")},
 		{"attachments", "list", names4("包装附件", "包裝附件", "同梱物", "Package attachments")},
@@ -377,30 +375,28 @@ func Defaults() Definitions {
 		f.Vocabulary = k
 		d.Fields[k] = f
 	}
-	for _, k := range []string{"character", "publisher", "operator"} {
-		f := d.Fields[k]
-		f.Kinds = []string{"agent"}
-		d.Fields[k] = f
-	}
+	character := d.Fields["character"]
+	character.Kinds = []string{"agent"}
+	d.Fields["character"] = character
 	scopedRel := d.Fields["scoped_release"]
 	scopedRel.Kinds = []string{"release"}
 	d.Fields["scoped_release"] = scopedRel
 	d.Fields["target_ids"] = Field{
 		Names: names4("关联目标实体", "關聯目標實體", "対象エンティティ一覧", "Target entities"),
-		Type: "list", Enabled: true, Searchable: true, Comparable: true, ApplicableKinds: []string{"event"},
+		Type:  "list", Enabled: true, Searchable: true, Comparable: true, ApplicableKinds: []string{"event"},
 		Items: &Field{Names: names4("关联实体", "關聯實體", "対象エンティティ", "Target entity"), Type: "entity", Kinds: append([]string{}, Kinds...), Enabled: true},
 	}
 	d.Fields["related_assets"] = Field{
 		Names: names4("关联媒体资产", "關聯媒體資產", "関連アセット", "Related assets"),
-		Type: "list", Enabled: true, Searchable: true, Comparable: true, ApplicableKinds: []string{"event"},
+		Type:  "list", Enabled: true, Searchable: true, Comparable: true, ApplicableKinds: []string{"event"},
 		Items: &Field{Names: names4("资产 ID", "資產 ID", "アセット ID", "Asset ID"), Type: "text", Enabled: true},
 	}
 	d.Fields["attribute_history"] = Field{
 		Names: names4("属性变更历史", "屬性變更歷史", "属性変更履歴", "Attribute history"),
-		Type: "list", Enabled: true, Searchable: false, Comparable: true, ApplicableKinds: append([]string{}, Kinds...),
+		Type:  "list", Enabled: true, Searchable: false, Comparable: true, ApplicableKinds: append([]string{}, Kinds...),
 		Items: &Field{
 			Names: names4("属性历史记录", "屬性歷史記錄", "属性履歴項目", "Attribute fact"),
-			Type: "group", Enabled: true,
+			Type:  "group", Enabled: true,
 			Fields: map[string]Field{
 				"field":          {Names: names4("属性字段", "屬性欄位", "対象フィールド", "Field"), Type: "text", Required: true, Enabled: true},
 				"value":          {Names: names4("属性值", "屬性值", "属性値", "Value"), Type: "text", Enabled: true},
@@ -647,7 +643,7 @@ func Defaults() Definitions {
 		"content_unit": {"language", "entry_role", "air_date"},
 		"expression":   {"language", "duration", "version_label", "isrc", "events"},
 		"release": {"catalog_number", "barcode", "isbn", "edition_date", "edition_type",
-			"edition_batch", "country", "publisher", "operator", "release_status", "packaging", "distribution_channel",
+			"edition_batch", "country", "release_status", "packaging", "distribution_channel",
 			"channel", "platform", "attachments", "store_bonuses", "events"},
 		"medium": {"catalog_number", "format", "role"},
 		"track":  {"duration", "role"},
@@ -686,10 +682,10 @@ func Defaults() Definitions {
 		Names: names4("发行版", "發行版", "リリース", "Release"), Directory: "tree", Kinds: []string{"release"},
 		Sections: []Section{
 			{Names: names4("版本信息", "版本資訊", "版情報", "Edition"), Fields: []string{"edition_type", "edition_batch", "edition_date", "release_status", "country", "distribution_channel", "channel", "platform"}},
-			{Names: names4("载体与包装", "載體與包裝", "メディア・パッケージ", "Carrier & packaging"), Fields: []string{"catalog_number", "barcode", "isbn", "packaging", "publisher", "operator"}},
+			{Names: names4("载体与包装", "載體與包裝", "メディア・パッケージ", "Carrier & packaging"), Fields: []string{"catalog_number", "barcode", "isbn", "packaging"}},
 			{Names: names4("附加内容", "附加內容", "特典・同梱物", "Extras"), Fields: []string{"attachments", "store_bonuses", "former_names", "attribute_history", "events"}},
 		},
-		Columns:          []string{"country", "platform", "distribution_channel", "release_status", "publisher", "operator", "edition_type", "edition_batch", "packaging", "catalog_number", "edition_date"},
+		Columns:          []string{"country", "platform", "distribution_channel", "release_status", "edition_type", "edition_batch", "packaging", "catalog_number", "edition_date"},
 		PrimaryDateField: "edition_date",
 		BadgeFields:      []string{"edition_type", "edition_batch", "release_status", "country"},
 		FacetFields:      []string{"country", "platform", "distribution_channel", "release_status", "edition_type", "edition_batch", "format"},

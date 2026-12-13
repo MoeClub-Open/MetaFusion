@@ -56,8 +56,8 @@ export interface TimelineResponse {
 export interface TemporalAgentFact {
   agent_id: string;
   title: string;
-  relation_id?: string;
-  source_origin: string;
+  relation_id: string;
+  source_origin: "relation";
   role?: string;
   credit_role?: string;
   region?: string;
@@ -65,6 +65,11 @@ export interface TemporalAgentFact {
   channel?: string;
   valid_from?: string;
   valid_to?: string;
+  begin_date?: string;
+  end_date?: string;
+  ended?: boolean;
+  earliest_date?: string;
+  latest_date?: string;
   date_precision?: string;
   recorded_at?: string;
 }

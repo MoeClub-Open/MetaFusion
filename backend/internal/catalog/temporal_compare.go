@@ -97,12 +97,20 @@ func (s *Store) EntityTemporalCompare(ctx context.Context, id string, q Temporal
 	}, tx.Commit()
 }
 
-func agentFactIDs(facts []TemporalAgentFact) []string {
-	out := make([]string, 0, len(facts))
-	for _, f := range facts {
-		out = append(out, f.AgentID)
+// 比较关系标识及职责本身，忽略展示名和录入时间，返回差异时保留完整快照。
+func comparableTemporalFieldValue(value any) any {
+	facts, ok := value.([]TemporalAgentFact)
+	if !ok {
+		return value
 	}
-	return uniqueSortedStrings(out)
+	out := make([]TemporalAgentFact, len(facts))
+	for i, fact := range facts {
+		fact.Title = ""
+		fact.RecordedAt = nil
+		out[i] = fact
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].RelationID < out[j].RelationID })
+	return out
 }
 
 func picSelectionURL(sel TemporalPictureSelection) string {
@@ -139,7 +147,7 @@ func comparableExternalLinks(links []ExternalLink) []ExternalLink {
 func diffTemporalSnapshots(a, b EntityAsOfResponse) []TemporalFieldDiff {
 	diffs := []TemporalFieldDiff{}
 	addIfChanged := func(field, relID, scopeLbl string, fv, tv any, fs, ts string) {
-		if encode(fv) == encode(tv) && fs == ts {
+		if fs == ts && encode(comparableTemporalFieldValue(fv)) == encode(comparableTemporalFieldValue(tv)) {
 			return
 		}
 		diffs = append(diffs, TemporalFieldDiff{
@@ -195,7 +203,7 @@ func diffTemporalSnapshots(a, b EntityAsOfResponse) []TemporalFieldDiff {
 			keys = append(keys, k)
 		}
 		for _, k := range uniqueSortedStrings(keys) {
-			if kind == "release" && (k == "release_status" || k == "publisher" || k == "operator") {
+			if kind == "release" && k == "release_status" {
 				continue
 			}
 			va, hasA := aa[k]
@@ -247,8 +255,8 @@ func diffTemporalSnapshots(a, b EntityAsOfResponse) []TemporalFieldDiff {
 
 	if a.Kind == "release" {
 		addIfChanged("release_status", a.EntityID, "", a.ReleaseStatus, b.ReleaseStatus, a.StatusState, b.StatusState)
-		addIfChanged("publishers", a.EntityID, "", agentFactIDs(a.Publishers), agentFactIDs(b.Publishers), a.PublisherState, b.PublisherState)
-		addIfChanged("operators", a.EntityID, "", agentFactIDs(a.Operators), agentFactIDs(b.Operators), a.OperatorState, b.OperatorState)
+		addIfChanged("publishers", a.EntityID, "", a.Publishers, b.Publishers, a.PublisherState, b.PublisherState)
+		addIfChanged("operators", a.EntityID, "", a.Operators, b.Operators, a.OperatorState, b.OperatorState)
 		return diffs
 	}
 
@@ -270,8 +278,8 @@ func diffTemporalSnapshots(a, b EntityAsOfResponse) []TemporalFieldDiff {
 		lbl := strings.TrimSpace(strings.Join(uniqueSortedStrings([]string{firstNonEmpty(ra.Region, rb.Region), firstNonEmpty(ra.Platform, rb.Platform)}), " / "))
 		addIfChanged("release.title", rid, lbl, ra.Title, rb.Title, ra.TitleStatus, rb.TitleStatus)
 		addIfChanged("release.release_status", rid, lbl, ra.ReleaseStatus, rb.ReleaseStatus, ra.StatusState, rb.StatusState)
-		addIfChanged("release.publishers", rid, lbl, agentFactIDs(ra.Publishers), agentFactIDs(rb.Publishers), ra.PublisherState, rb.PublisherState)
-		addIfChanged("release.operators", rid, lbl, agentFactIDs(ra.Operators), agentFactIDs(rb.Operators), ra.OperatorState, rb.OperatorState)
+		addIfChanged("release.publishers", rid, lbl, ra.Publishers, rb.Publishers, ra.PublisherState, rb.PublisherState)
+		addIfChanged("release.operators", rid, lbl, ra.Operators, rb.Operators, ra.OperatorState, rb.OperatorState)
 		addIfChanged("release.cover", rid, lbl, picSelectionURL(ra.Cover), picSelectionURL(rb.Cover), ra.Cover.Status, rb.Cover.Status)
 		addIfChanged("release.app_icon", rid, lbl, picSelectionURL(ra.AppIcon), picSelectionURL(rb.AppIcon), ra.AppIcon.Status, rb.AppIcon.Status)
 		diffTransMap("release.", rid, lbl, ra.Translations, rb.Translations, ra.DisputedFields, rb.DisputedFields)

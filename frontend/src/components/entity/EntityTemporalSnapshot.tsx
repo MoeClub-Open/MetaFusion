@@ -22,12 +22,12 @@ import type {
   EntityAsOfResponse,
   EntityTemporalCompareResponse,
   RelationshipEntitySummary,
-  TemporalAgentFact,
   TemporalFieldDiff,
   TemporalPictureSelection,
   TemporalReleaseView,
   TimelineEvent,
 } from "@/lib/api/temporal";
+import { responsibilityScope, type ReleaseAgentFact } from "@/lib/releaseResponsibilities";
 
 const INTERNAL_HISTORY_ATTRS = new Set(["former_names", "attribute_history", "events"]);
 
@@ -132,6 +132,42 @@ function StateBadge({ state }: { state: string }) {
   );
 }
 
+/** 发行详情、作品的发行列表和时点比较共享同一种主体展示，完整保留每条关系的范围。 */
+export function ReleaseAgentFacts({
+  facts, state, defs, unknownLabel,
+}: {
+  facts: ReleaseAgentFact[];
+  state: string;
+  defs: DynamicDefinitions | null | undefined;
+  unknownLabel?: string;
+}) {
+  const { t, locale } = useI18n();
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {facts.map((fact) => {
+        const qualifiers = [
+          fact.credit_role, fact.role !== fact.credit_role && fact.role,
+          responsibilityScope(fact, defs, locale, t),
+        ].filter(Boolean).join(" · ");
+        return (
+          <span key={fact.relation_id} className="inline-flex flex-wrap items-baseline gap-x-1.5 border-l-2 border-line pl-1.5 text-xs">
+            <Link prefetch={false} href={`/catalog/${fact.agent_id}`} className="text-primary hover:underline font-medium">
+              {fact.title || unknownLabel || t("temporal.stateUnknown")}
+            </Link>
+            {qualifiers && <span className="text-[11px] text-text-muted">{qualifiers}</span>}
+            {fact.editHref && (
+              <Link prefetch={false} href={fact.editHref} className="text-[11px] text-primary hover:underline">
+                {t("common.edit")}
+              </Link>
+            )}
+          </span>
+        );
+      })}
+      {(state !== "confirmed" || !facts.length) && <StateBadge state={state} />}
+    </div>
+  );
+}
+
 export function TemporalAsOfSection({
   entityId,
   defs,
@@ -161,39 +197,6 @@ export function TemporalAsOfSection({
 
   const statusTermLabel = (code?: string) =>
     code ? getTermName(defs, "release_status", code, locale) : "";
-
-  const renderAgentFacts = (facts: TemporalAgentFact[], state: string) => {
-    if (!facts || facts.length === 0) {
-      return (
-        <span className="inline-flex items-center gap-1.5 text-xs text-text-faint">
-          <StateBadge state={state} />
-        </span>
-      );
-    }
-    return (
-      <div className="flex flex-wrap items-center gap-1.5">
-        {facts.map((f, idx) => (
-          <span
-            key={f.agent_id + "-" + idx}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-surfaceSubtle border border-line-subtle text-xs"
-          >
-            <Link href={"/catalog/" + f.agent_id} className="text-primary hover:underline font-medium">
-              {f.title || f.agent_id.slice(0, 8)}
-            </Link>
-            {(f.credit_role || f.role) && (
-              <span className="text-[10px] text-text-muted">({f.credit_role || f.role})</span>
-            )}
-            {(f.valid_from || f.valid_to) && (
-              <span className="font-mono text-[10px] text-text-faint">
-                [{f.valid_from || "?"}..{f.valid_to || t("temporal.presentOpenEnd")})
-              </span>
-            )}
-          </span>
-        ))}
-        {state !== "confirmed" && <StateBadge state={state} />}
-      </div>
-    );
-  };
 
   const renderPicSelection = (sel: TemporalPictureSelection, label: string, isIcon = false) => (
     <div className="rounded-lg border border-line-subtle bg-surfaceSubtle p-2.5 space-y-2">
@@ -346,8 +349,6 @@ export function TemporalAsOfSection({
   const renderReleaseAsOfCard = (rv: TemporalReleaseView) => {
     const relSkip = new Set([
       "release_status",
-      "publisher",
-      "operator",
       "country",
       "region",
       "platform",
@@ -393,12 +394,12 @@ export function TemporalAsOfSection({
             </dd>
           </div>
           <div className="space-y-1">
-            <dt className="font-mono text-[10px] text-text-muted">{t("temporal.fieldPublishers")}</dt>
-            <dd>{renderAgentFacts(rv.publishers, rv.publisher_state)}</dd>
+            <dt className="font-mono text-[10px] text-text-muted">{defs?.relations?.published_by ? getRelationName(defs, "published_by", true, locale) : t("temporal.fieldPublishers")}</dt>
+            <dd><ReleaseAgentFacts facts={rv.publishers} state={rv.publisher_state} defs={defs} /></dd>
           </div>
           <div className="space-y-1">
-            <dt className="font-mono text-[10px] text-text-muted">{t("temporal.fieldOperators")}</dt>
-            <dd>{renderAgentFacts(rv.operators, rv.operator_state)}</dd>
+            <dt className="font-mono text-[10px] text-text-muted">{defs?.relations?.operated_by ? getRelationName(defs, "operated_by", true, locale) : t("temporal.fieldOperators")}</dt>
+            <dd><ReleaseAgentFacts facts={rv.operators} state={rv.operator_state} defs={defs} /></dd>
           </div>
         </dl>
         {relTransNode}
@@ -543,12 +544,12 @@ export function TemporalAsOfSection({
                       </dd>
                     </div>
                     <div>
-                      <dt className="font-mono text-[10px] text-text-muted mb-0.5">{t("temporal.fieldPublishers")}</dt>
-                      <dd>{renderAgentFacts(asOfData.publishers, asOfData.publisher_state)}</dd>
+                      <dt className="font-mono text-[10px] text-text-muted mb-0.5">{defs?.relations?.published_by ? getRelationName(defs, "published_by", true, locale) : t("temporal.fieldPublishers")}</dt>
+                      <dd><ReleaseAgentFacts facts={asOfData.publishers} state={asOfData.publisher_state} defs={defs} /></dd>
                     </div>
                     <div>
-                      <dt className="font-mono text-[10px] text-text-muted mb-0.5">{t("temporal.fieldOperators")}</dt>
-                      <dd>{renderAgentFacts(asOfData.operators, asOfData.operator_state)}</dd>
+                      <dt className="font-mono text-[10px] text-text-muted mb-0.5">{defs?.relations?.operated_by ? getRelationName(defs, "operated_by", true, locale) : t("temporal.fieldOperators")}</dt>
+                      <dd><ReleaseAgentFacts facts={asOfData.operators} state={asOfData.operator_state} defs={defs} /></dd>
                     </div>
                   </>
                 )}
@@ -556,7 +557,7 @@ export function TemporalAsOfSection({
                 {(() => {
                   const skip =
                     asOfData.kind === "release"
-                      ? new Set(["release_status", "publisher", "operator"])
+                      ? new Set(["release_status"])
                       : new Set<string>();
                   const attrsNode = renderReconstructedAttributes(
                     asOfData.attributes,
@@ -704,9 +705,9 @@ export function TemporalCompareSection({
       case "release_status":
         return t("temporal.fieldReleaseStatus");
       case "publishers":
-        return t("temporal.fieldPublishers");
+        return defs?.relations?.published_by ? getRelationName(defs, "published_by", true, locale) : t("temporal.fieldPublishers");
       case "operators":
-        return t("temporal.fieldOperators");
+        return defs?.relations?.operated_by ? getRelationName(defs, "operated_by", true, locale) : t("temporal.fieldOperators");
       case "external_links":
         return t("catalog.externalLinks");
       default:
@@ -798,17 +799,7 @@ export function TemporalCompareSection({
       );
     }
     if (isAgents && Array.isArray(val)) {
-      if (val.length === 0) return <StateBadge state={status} />;
-      return (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {val.map((aid: string) => (
-            <Link key={aid} href={"/catalog/" + aid} className="text-primary hover:underline text-xs font-medium">
-              {entitiesMap[aid]?.title || aid.slice(0, 8)}
-            </Link>
-          ))}
-          {status !== "confirmed" && <StateBadge state={status} />}
-        </div>
-      );
+      return <ReleaseAgentFacts facts={val} state={status} defs={defs} />;
     }
     if (isStatus) {
       const s = typeof val === "string" ? val.trim() : "";

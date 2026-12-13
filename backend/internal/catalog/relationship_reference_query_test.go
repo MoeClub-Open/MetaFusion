@@ -8,6 +8,25 @@ import (
 	"testing"
 )
 
+// 用动态声明的销售店铺覆盖顶层 entity 字段的校验、诊断和引用查询，
+// 让引用测试独立于发行版的内置关系和模板。
+func withReleaseTestReference(d Definitions) Definitions {
+	d.Fields["fixture_store"] = Field{
+		Names: names4("销售店铺", "銷售店鋪", "販売店", "Store"), Type: "entity",
+		Kinds: []string{"agent"}, ApplicableKinds: []string{"release"}, Enabled: true,
+	}
+	return d
+}
+
+func (f fixture) publishReleaseTestReference() {
+	f.t.Helper()
+	v, err := f.s.Definitions(context.Background())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.publish(withReleaseTestReference(v.Document), v.ETag)
+}
+
 func nestedRelationshipQueryDefinitions(d Definitions) Definitions {
 	ref := Field{Names: names4("引用", "引用", "参照", "Reference"), Type: "entity", Kinds: []string{"agent"}, Enabled: true}
 	d.Fields["query_casts"] = Field{Names: names4("人员", "人員", "人物", "Cast"), Type: "list", Enabled: true,
@@ -21,17 +40,19 @@ func nestedRelationshipQueryDefinitions(d Definitions) Definitions {
 }
 
 func TestNestedRelationshipReadRules(t *testing.T) {
-	d := nestedRelationshipQueryDefinitions(Defaults())
+	d := withReleaseTestReference(nestedRelationshipQueryDefinitions(Defaults()))
 	if err := d.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	for _, code := range []string{"attribute:publisher", "attribute:attachments[].content", "attribute:store_bonuses[].store"} {
+	for _, code := range []string{"attribute:fixture_store", "attribute:attachments[].content", "attribute:store_bonuses[].store"} {
 		if err := validateRelationshipQueryRules(RelationshipQueryRequest{RuleCodes: []string{code}}, d); err != nil {
 			t.Fatalf("published attribute reference %s missing from read registry: %v", code, err)
 		}
 	}
-	if err := validateRelationshipQueryRules(RelationshipQueryRequest{RuleCodes: []string{"attribute:query_casts[].performer"}}, d); err == nil {
-		t.Fatal("relation-only field must not become an entity attribute edge")
+	for _, code := range []string{"attribute:query_casts[].performer", "attribute:publisher", "attribute:operator"} {
+		if err := validateRelationshipQueryRules(RelationshipQueryRequest{RuleCodes: []string{code}}, d); err == nil {
+			t.Fatalf("unexpected entity attribute edge %s", code)
+		}
 	}
 }
 
@@ -93,19 +114,20 @@ func TestPostgresNestedRelationReferenceNeighbors(t *testing.T) {
 
 func TestPostgresEntityAttributeReferenceNeighbors(t *testing.T) {
 	f := newFixture(t)
+	f.publishReleaseTestReference()
 	ctx := context.Background()
-	publisher := f.save(Entity{Kind: "agent", Title: "publisher"})
+	store := f.save(Entity{Kind: "agent", Title: "store"})
 	content := f.save(Entity{Kind: "work", Title: "included content"})
 	hidden := f.save(Entity{Kind: "work", Title: "hidden content"})
 	release := f.save(Entity{Kind: "release", Title: "attribute owner", Subjects: []Subject{{WorkID: content.ID, Role: "primary"}}, Attributes: map[string]any{
-		"publisher": publisher.ID,
+		"fixture_store": store.ID,
 		"attachments": []any{
-			map[string]any{"content": content.ID, "store": publisher.ID, "label": map[string]any{"en": "visible attachment"}},
+			map[string]any{"content": content.ID, "store": store.ID, "label": map[string]any{"en": "visible attachment"}},
 			map[string]any{"content": hidden.ID, "label": map[string]any{"en": "hidden attachment"}},
 		},
 	}})
 	hideQueryEntity(t, f, hidden.ID)
-	rules := []string{"attribute:publisher", "attribute:attachments[].content", "attribute:attachments[].store"}
+	rules := []string{"attribute:fixture_store", "attribute:attachments[].content", "attribute:attachments[].store"}
 	out, err := f.s.QueryRelationships(ctx, RelationshipQueryRequest{IDs: []string{release.ID}, Direction: "outgoing", RuleCodes: rules}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -118,11 +140,11 @@ func TestPostgresEntityAttributeReferenceNeighbors(t *testing.T) {
 			t.Fatalf("attribute edge metadata: %+v", link)
 		}
 	}
-	out, err = f.s.QueryRelationships(ctx, RelationshipQueryRequest{IDs: []string{content.ID, publisher.ID}, Direction: "incoming", RuleCodes: rules, PeerKinds: []string{"release"}, Limit: queryInt(1)}, nil)
+	out, err = f.s.QueryRelationships(ctx, RelationshipQueryRequest{IDs: []string{content.ID, store.ID}, Direction: "incoming", RuleCodes: rules, PeerKinds: []string{"release"}, Limit: queryInt(1)}, nil)
 	if err != nil || len(out.Pages) != 2 || len(out.Pages[0].Items) != 1 || out.Pages[0].Items[0].Field != "attachments[0].content" || !out.Pages[1].HasMore {
 		t.Fatalf("incoming attribute paths and per-subject pages: %+v err=%v", out, err)
 	}
-	out, err = f.s.QueryRelationships(ctx, RelationshipQueryRequest{IDs: []string{publisher.ID}, Direction: "incoming", RuleCodes: rules, Offset: queryInt(1), Limit: queryInt(1)}, nil)
+	out, err = f.s.QueryRelationships(ctx, RelationshipQueryRequest{IDs: []string{store.ID}, Direction: "incoming", RuleCodes: rules, Offset: queryInt(1), Limit: queryInt(1)}, nil)
 	if err != nil || len(out.Pages[0].Items) != 1 || out.Pages[0].HasMore {
 		t.Fatalf("second incoming attribute page: %+v err=%v", out, err)
 	}

@@ -68,6 +68,8 @@ Next 默认使用 3000 端口。只连接目录后端时可联调目录读取，
 
 后端数据库集成测试读取 `MF_V2_TEST_DSN`，要求 PostgreSQL URL 的库名以 `mf_v2_test` 开头，且身份能在该测试服务器创建和删除临时数据库。搜索集成测试读取 `MF_OPENSEARCH_TEST_URL`，会建立和清理测试索引；两者均使用专用测试实例。未配置时相关测试会跳过，`go test` 成功不能据此宣称数据库或搜索集成已验证。CI 会提供 PostgreSQL 与 OpenSearch 并执行这些检查。
 
+日文两字近似检索依赖 `pg_trgm` 和数据库字符分类。为本地测试库选择 UTF-8 编码及能识别日文的 `LC_CTYPE`，可用 `SELECT word_similarity('夜明', '夜明け')` 核对。PostgreSQL 16 上 `en_US.utf8` 或 Windows 的 `English_United States.1252` 配合 UTF-8 实测约 0.667，`C` 为 0，低于查询阈值 0.6。
+
 生成物从来源重建，不手工改：权限码/kind 用 `bun run contracts:build`，语言表用 `bun run langs:build`，主题令牌用 `bun run theme:build`（均在 `frontend/`）。对应 `contracts:check`、`langs:check` 和设计令牌检查守住漂移；改契约时应让实际兄弟仓到位，避免缺仓沿用旧生成值。
 
 新增迁移须符合 CI 的最新迁移不可逆约定；守卫版本从迁移文件自动推导，已发布迁移不可改写。只暂存本任务路径并检查 staged diff，再按内聚变更提交；本地检查不能替代目标实例迁移、回读或部署验收。

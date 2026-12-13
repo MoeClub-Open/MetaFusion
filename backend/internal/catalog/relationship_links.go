@@ -255,6 +255,8 @@ type relationshipFilters struct {
 	SubjectKind string
 	ActiveOnly  bool
 	AsOf        string
+	// 仅供同一只读快照内的历史重建使用。保持按窗口取数和引用检查，不重复扫描前页。
+	collectAll bool
 }
 
 // entityLinksFrom is shared by single-subject links and the bounded Agent query.
@@ -274,16 +276,16 @@ func entityLinksFrom(ctx context.Context, q queryer, id string, limit, offset in
 	const window = 200
 	seen, dbOffset := 0, 0
 	batchSize := window
-	if offset == 0 && !filters.ActiveOnly && filters.AsOf == "" {
+	if !filters.collectAll && offset == 0 && !filters.ActiveOnly && filters.AsOf == "" {
 		batchSize = min(window, limit+1)
 	}
-	if sqlPaginatedRelationshipFilters(filters) {
+	if !filters.collectAll && sqlPaginatedRelationshipFilters(filters) {
 		seen, dbOffset, batchSize = offset, offset, limit+1
 	}
 	refCache := relationshipReferenceCache{entities: map[string]Entity{}, known: map[string]bool{}}
 	args := []any{id, manage, userID, batchSize, dbOffset, filters.Direction, pq.Array(filters.RuleCodes), pq.Array(filters.PeerKinds)}
 	query := entityLinksQuery(defs.Document, id, filters, &args)
-	for len(page.Items) <= limit {
+	for filters.collectAll || len(page.Items) <= limit {
 		args[3], args[4] = batchSize, dbOffset
 		rows, err := q.QueryContext(ctx, query, args...)
 		if err != nil {
@@ -409,7 +411,7 @@ func entityLinksFrom(ctx context.Context, q queryer, id string, limit, offset in
 				page.Items = append(page.Items, link)
 			}
 			seen++
-			if len(page.Items) > limit {
+			if !filters.collectAll && len(page.Items) > limit {
 				page.HasMore = true
 				page.Items = page.Items[:limit]
 				break
