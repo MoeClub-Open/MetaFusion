@@ -1,6 +1,10 @@
 /* 用容器宽度决定面板布局，历史恢复时编辑器可能嵌在较窄的正文区域。 */
 .root {
   container: editor / inline-size;
+  /* 编辑区与后台共享平直的面板边界，站点封面卡片的圆角保持独立。 */
+  --radius-card: 0px;
+  --radius-control: 0px;
+  --radius-chip: 0px;
   --desk-bar: 3.75rem;
   --desk-edge: calc(var(--cv-editor-top) + var(--desk-bar));
   color: var(--text-body-color);
@@ -19,7 +23,7 @@
   position: sticky;
   top: var(--cv-editor-top);
   z-index: 25;
-  padding-inline: .875rem;
+  padding-inline: 1rem;
   height: var(--desk-bar);
   background: var(--surface-color);
   border-bottom: 1px solid var(--line-color);
@@ -79,7 +83,11 @@
   background: color-mix(in srgb, var(--primary-color) 12%, transparent);
   font-weight: 600;
 }
-.tabs button[aria-selected="true"] { box-shadow: inset 3px 0 var(--primary-color); }
+.tabs button[aria-selected="true"] { box-shadow: inset 4px 0 var(--primary-color); }
+.tabs button:focus-visible, .line:focus-visible, .inspectButton:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: -2px;
+}
 .content { padding: 1rem; min-width: 0; }
 .content :global(.cv-editor-panel) > fieldset {
   background: var(--surface-color);

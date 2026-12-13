@@ -180,10 +180,10 @@ export function CatalogWorkbench({ active }: { active: boolean }) {
   };
 
   return (
-    <div className="flex flex-col bg-background text-text-strong">
-      <PageContainer width="workspace" className="py-3 flex-1 flex flex-col lg:flex-row gap-4">
+    <div className="flex flex-col bg-background text-text-strong [--radius-control:0px] [--radius-card:0px]">
+      <PageContainer width="workspace" className="py-4 flex-1 flex flex-col lg:flex-row gap-4">
         {/* Left Sidebar */}
-        <aside className={`w-full shrink-0 lg:sticky lg:top-24 lg:self-start lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto lg:border-r lg:border-line lg:pr-2 ${compactNav ? "lg:w-14" : "lg:w-52"}`}>
+        <aside className={`w-full shrink-0 lg:sticky lg:top-24 lg:self-start lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto lg:border-r lg:border-line lg:bg-surface ${compactNav ? "lg:w-14" : "lg:w-56"}`}>
           <div className="lg:hidden">
             <label htmlFor="admin-section" className="sr-only">
               {t("admin.nav.section")}
@@ -202,13 +202,13 @@ export function CatalogWorkbench({ active }: { active: boolean }) {
           <nav aria-label={t("admin.nav.section")} className="hidden lg:block space-y-2">
             <button type="button" aria-label={t("admin.browser.toggleNav")} title={t("admin.browser.toggleNav")}
               aria-expanded={!compactNav} onClick={() => setCompactNav(!compactNav)}
-              className={`mf-focus flex h-9 w-full items-center rounded-control px-2 text-xs font-medium text-text-muted hover:bg-surfaceHover ${compactNav ? "justify-center" : "justify-between"}`}>
+              className={`mf-focus flex h-10 w-full items-center px-4 text-xs font-medium text-text-muted hover:bg-surfaceHover ${compactNav ? "justify-center" : "justify-between"}`}>
               {!compactNav && t("admin.nav.section")}
               {compactNav ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
             </button>
             {visibleGroups.map((group) => (
-              <div key={group.labelKey} className="space-y-0.5 border-t border-line-subtle pt-2">
-                <div className={compactNav ? "sr-only" : "px-2 py-1 text-xs font-medium text-text-muted"}>
+              <div key={group.labelKey} className="border-t border-line pt-2">
+                <div className={compactNav ? "sr-only" : "px-4 py-1 text-xs font-medium text-text-muted"}>
                   {t(group.labelKey)}
                 </div>
                 {group.tabs.map((item) => {
@@ -221,7 +221,7 @@ export function CatalogWorkbench({ active }: { active: boolean }) {
                       type="button"
                       aria-current={active ? "page" : undefined}
                       onClick={() => selectTab(item.id)}
-                      className={`mf-focus w-full flex min-h-9 items-center gap-2 px-2 py-1.5 rounded-control text-[13px] text-left transition-colors ${compactNav ? "justify-center" : ""} ${active ? "bg-primary/15 text-primary font-semibold" : "text-text-body hover:text-text-strong hover:bg-surfaceHover"}`}
+                      className={`mf-focus w-full flex min-h-10 items-center gap-3 px-4 py-2 text-sm text-left transition-colors ${compactNav ? "justify-center" : ""} ${active ? "bg-surfaceHover text-text-strong font-semibold shadow-[inset_4px_0_var(--primary-color)]" : "text-text-body hover:text-text-strong hover:bg-surfaceHover"}`}
                     >
                       <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
                       <span className={compactNav ? "sr-only" : "flex-1"}>{t(item.labelKey)}</span>

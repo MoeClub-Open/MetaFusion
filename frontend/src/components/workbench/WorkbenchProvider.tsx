@@ -12,7 +12,8 @@ import { useTheme } from "@/lib/themeContext";
 
 const languages = { "zh-CN": zhCN, "zh-TW": zhTW, "en-US": enUS, "ja-JP": jaJP };
 
-/** 仅挂在工作台与编辑器。使用真实主题色供 Ant 计算派生色，包含挂到 body 的弹层。 */
+/** Carbon 的平面分层、间距与控件尺寸由 Ant Design 实现，仅作用于工作台和编辑器。
+ * 保留用户选择的主题色。挂到 body 的选择框、抽屉也通过 ConfigProvider 获得同一组值。 */
 export function WorkbenchProvider({ children }: { children: ReactNode }) {
   const { locale } = useI18n();
   const { resolvedMode, accent, tone } = useTheme();
@@ -21,8 +22,9 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     const css = getComputedStyle(document.documentElement);
     const read = (key: string) => css.getPropertyValue(key).trim();
     const primary = read("--primary-color");
-    setConfig({
-      algorithm: [resolvedMode === "dark" ? theme.darkAlgorithm : theme.defaultAlgorithm, theme.compactAlgorithm],
+    const touch = window.matchMedia("(pointer: coarse)");
+    const update = () => setConfig({
+      algorithm: resolvedMode === "dark" ? theme.darkAlgorithm : theme.defaultAlgorithm,
       token: {
         colorPrimary: primary,
         colorInfo: primary,
@@ -40,14 +42,22 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
         colorBorderSecondary: read("--line-color"),
         colorFillAlter: read("--surface-subtle-color"),
         fontFamily: getComputedStyle(document.body).fontFamily,
-        fontSize: 14, borderRadius: 6,
+        fontSize: 14, borderRadius: 0, controlHeight: touch.matches ? 40 : 32,
+        lineWidthFocus: 2, colorPrimaryBorder: primary,
       },
       components: {
-        Table: { headerBg: read("--bg-color"), headerColor: read("--text-muted-color"), rowHoverBg: read("--surface-hover-color"),
-          cellPaddingBlockSM: 7, cellPaddingInlineSM: 10, cellFontSizeSM: 13 },
-        Select: { optionHeight: 32, optionActiveBg: read("--surface-hover-color") },
+        Table: {
+          headerBg: read("--surface-hover-color"), headerColor: read("--text-strong-color"),
+          rowHoverBg: read("--surface-hover-color"), headerSplitColor: "transparent",
+          cellPaddingBlockSM: 8, cellPaddingInlineSM: 12, cellFontSizeSM: 14,
+        },
+        Button: { primaryShadow: "none", defaultShadow: "none" },
+        Select: { optionHeight: touch.matches ? 40 : 32, optionActiveBg: read("--surface-hover-color") },
       },
     });
+    update();
+    touch.addEventListener("change", update);
+    return () => touch.removeEventListener("change", update);
   }, [resolvedMode, accent, tone]);
   return (
     <AntdRegistry>
