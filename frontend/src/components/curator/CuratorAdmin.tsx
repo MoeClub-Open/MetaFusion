@@ -211,7 +211,7 @@ export function CuratorAdmin() {
       </button>)}
     </div>
 
-    {tab === "chat" && <CuratorWorkspace mayWrite={mayWrite} enabled={summary?.settings.enabled ?? false} paused={summary?.settings.paused ?? false} models={models} byoProviders={byoProviders} byoModels={activeBYOModels} searchProviders={searchProviders} defaultModelID={summary?.settings.model_id || ""} defaultWorkerModelID={summary?.settings.execution.child_model_id || ""} defaultReasoningEffort={summary?.settings.execution.reasoning_effort || ""} defaultWorkerReasoningEffort={summary?.settings.execution.child_reasoning_effort || ""} onQueued={loadSummary} />}
+    {tab === "chat" && <CuratorWorkspace mayWrite={mayWrite} enabled={summary?.settings.enabled ?? false} paused={summary?.settings.paused ?? false} onQueued={loadSummary} />}
 
     {tab === "overview" ? <div className="space-y-3">
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

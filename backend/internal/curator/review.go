@@ -20,12 +20,11 @@ func (s *Service) runReview(ctx context.Context, f Finding, parent, instruction 
 	defer cancel()
 	settings, err := s.executionSettings(ctx, f.Code)
 	if err != nil {
-		_ = s.releaseFinding(context.WithoutCancel(ctx), f.ID)
-		return Run{}, err
+		return Run{}, s.abortClaim(ctx, f, err)
 	}
 	run, err := s.createRun(ctx, kindAgent, triggerSchedule, &f, nil, parent, "review")
 	if err != nil {
-		return run, err
+		return Run{}, s.abortClaim(ctx, f, err)
 	}
 	finish := func(status string) (Run, error) {
 		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -90,25 +89,14 @@ func (s *Service) runReview(ctx context.Context, f Finding, parent, instruction 
 	if err = s.ensureAllowance(ctx, settings); err != nil {
 		return fail(err)
 	}
-	opt := s.agentOptions(ctx, settings, reviewer, &run)
+	opt := s.agentOptions(ctx, settings, reviewer, &run, f.Code)
 	opt.SystemPrompt = reviewPrompt
 	opt.Purpose = "curator:review"
 	opt.AllowedTools = reviewTools
 	opt.MaxRounds = 10
 	opt.Timeout = 150 * time.Second
 	opt.Task = "审核以下冻结 PR，先调用 catalog_pull_request_get 读取实际差异：\n" + string(assistantJSON(map[string]any{"pull_request_id": pr.ID, "title": pr.Title, "expected_head": expected.Head, "expected_version": expected.Version, "instruction": instruction}))
-	opt.BeforeCompletion = func() error {
-		v, e := s.executionSettings(ctx, f.Code)
-		if e == nil {
-			opt.CreditBudget.MonthlyLimit = v.MonthlyCreditAllowance
-		}
-		return e
-	}
 	readPR := false
-	opt.BeforeTool = func(c assistant.ToolCall) (assistant.ToolCall, error) {
-		_, e := s.executionSettings(ctx, f.Code)
-		return c, e
-	}
 	opt.AfterTool = func(c assistant.ToolCall, value any, e error) error {
 		if e == nil && c.Function.Name == "catalog_pull_request_get" {
 			if v, ok := value.(catalog.PullRequest); ok && v.ID == pr.ID && v.SourceHeadID == expected.Head && v.Version == expected.Version {

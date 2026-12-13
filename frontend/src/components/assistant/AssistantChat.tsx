@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Activity, ArrowUpRight, Brain, ChevronRight, GitBranch, KeyRound, Loader2, MessageSquare, PanelLeft, Plus, Search, Send, Sparkles, Trash2 } from "lucide-react";
+import { Activity, ArrowUpRight, Brain, ChevronRight, KeyRound, Loader2, MessageSquare, PanelLeft, Plus, Search, Send, Sparkles, Trash2 } from "lucide-react";
 import { useI18n, type TranslateFn } from "@/i18n/I18nProvider";
 import { useAuth } from "@/lib/authContext";
 import {
@@ -27,7 +27,6 @@ import { AssistantModelPicker } from "./AssistantModelPicker";
 import { AssistantContextMeter } from "./AssistantContextMeter";
 import { AssistantCredentials } from "./AssistantCredentials";
 import { AssistantUsagePanel } from "./AssistantUsagePanel";
-import { MissionWorkspacePanel } from "./MissionWorkspacePanel";
 
 interface ChatResult {
   conversation_id: string; request_id?: string; status?: string; answer: string; usage: AssistantTokenUsage;
@@ -59,7 +58,7 @@ function AssistantWorkspace() {
   const { user, loading: authLoading } = useAuth();
   const [conversationSearch, setConversationSearch] = useState("");
   const [showConversations, setShowConversations] = useState(false);
-  const [tab, setTab] = useState<"chat" | "missions" | "credentials" | "usage">("chat");
+  const [tab, setTab] = useState<"chat" | "credentials" | "usage">("chat");
   const [models, setModels] = useState<AssistantModel[]>([]);
   const [byoProviders, setBYOProviders] = useState<AssistantBYOProvider[]>([]);
   const [byoModels, setBYOModels] = useState<AssistantBYOModel[]>([]);
@@ -333,14 +332,6 @@ function AssistantWorkspace() {
     setShowConversations(false);
     pendingRequest.current = null;
   };
-  const handleBalance = useCallback((balance: AssistantAccount) => {
-    setAccount((prev) => {
-      if (!prev) return prev;
-      if (prev.balance.credits === balance.credits && prev.balance.reserved_credits === balance.reserved_credits && prev.balance.available_credits === balance.available_credits) return prev;
-      return { ...prev, balance };
-    });
-  }, []);
-
   const conversationList = <div className="flex h-full min-h-0 flex-col gap-3">
     <button type="button" disabled={submitting} onClick={startNewChat} className="inline-flex h-8.5 items-center justify-center gap-1.5 rounded-control border border-line bg-surface px-3 text-xs font-medium text-text-strong transition-colors duration-fast hover:bg-surfaceHover disabled:opacity-40"><Plus className="size-3.5" /><span>{t("assistant.user.newChat")}</span></button>
     <label className="flex items-center gap-2 rounded-control border border-line bg-background px-2.5 transition-colors duration-fast focus-within:border-primary/50"><Search className="size-3.5 shrink-0 text-text-muted" /><input type="search" aria-label={t("assistantUI.searchChats")} placeholder={t("assistantUI.searchChats")} value={conversationSearch} onChange={(event) => setConversationSearch(event.target.value)} className="h-8 min-w-0 w-full bg-transparent text-xs text-text-strong placeholder:text-text-faint outline-none" /></label>
@@ -373,8 +364,7 @@ function AssistantWorkspace() {
   if (!user) return <PageShell title={t("assistant.user.title")} subtitle={t("assistant.user.subtitle")} icon={<Sparkles className="size-5 text-primary" />} spacing="compact"><LoginPrompt icon={<Sparkles className="size-4" />} title={t("assistant.user.loginRequired")} returnTo="/assistant" /></PageShell>;
   const number = new Intl.NumberFormat(locale);
   const receipts = [...new Map([...conversationReceipts(messages), ...(result?.push_receipts || [])].map((receipt) => [pushReceiptKey(receipt), receipt])).values()];
-  const tabs = [{ id: "chat", icon: MessageSquare }, { id: "missions", icon: GitBranch }, { id: "credentials", icon: KeyRound }, { id: "usage", icon: Activity }] as const;
-  const canBypassReview = Boolean(user.permissions?.includes("*") || user.permissions?.includes("catalog.review.bypass"));
+  const tabs = [{ id: "chat", icon: MessageSquare }, { id: "credentials", icon: KeyRound }, { id: "usage", icon: Activity }] as const;
   const lastMessage = messages[messages.length - 1];
   const activeToolName = lastMessage?.role === "assistant" && lastMessage.tool_calls?.length ? lastMessage.tool_calls[lastMessage.tool_calls.length - 1]?.function.name : "";
 
@@ -486,9 +476,6 @@ function AssistantWorkspace() {
           </footer>
         </div>
       </div>
-    </section>}
-    {tab === "missions" && <section id="assistant-panel-missions" role="tabpanel" aria-labelledby="assistant-tab-missions">
-      <MissionWorkspacePanel scope="user" request={assistantRequest} allowDelete canBypassReview={canBypassReview} models={models} byoProviders={byoProviders} byoModels={byoModels} searchProviders={searchProviders} defaultModelID={modelID} defaultReasoningEffort={reasoningEffort} onBalance={handleBalance} />
     </section>}
     {tab === "credentials" && <div id="assistant-panel-credentials" role="tabpanel" aria-labelledby="assistant-tab-credentials"><AssistantCredentials providers={byoProviders} models={byoModels} onChanged={loadBYO} /></div>}
     {tab === "usage" && <div id="assistant-panel-usage" role="tabpanel" aria-labelledby="assistant-tab-usage"><AssistantUsagePanel models={models} byoModels={byoModels} /></div>}

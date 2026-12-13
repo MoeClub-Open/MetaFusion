@@ -46,13 +46,18 @@ func TestInitialChatContextAndProgressiveToolsets(t *testing.T) {
 	for _, r := range rows {
 		t.Logf("TOOL %-32s total=%5d desc=%4d params=%5d", r.name, r.total, r.desc, r.params)
 	}
-	if len(coreTools) != 12 {
-		t.Fatalf("expected 12 core chat tools, got %d", len(coreTools))
+	for _, tool := range allTools {
+		if tool.Function.Name == "assistant_mission" {
+			t.Fatal("autonomous mission tool is still registered")
+		}
+	}
+	if len(coreTools) != 11 {
+		t.Fatalf("expected 11 core chat tools, got %d", len(coreTools))
 	}
 	if coreBound > 3200 {
 		t.Fatalf("initial chat context bound %d exceeds compact budget 3200", coreBound)
 	}
-	if len(allTools) != 35 || len(allToolBytes) > 22500 {
+	if len(allTools) != 34 || len(allToolBytes) > 22500 {
 		t.Fatalf("unexpected full tool registry: count=%d bytes=%d", len(allTools), len(allToolBytes))
 	}
 
@@ -107,7 +112,33 @@ func TestInitialChatContextAndProgressiveToolsets(t *testing.T) {
 	directHistory[0].ToolCalls[0].Function.Name = "catalog_pull_request_get"
 	prMsgs := chatMessages(directHistory, "check PR")
 	prTools, err := chatCompletionTools(prMsgs)
-	if err != nil || len(prTools) != 21 || !strings.Contains(prMsgs[0].Content, "Catalog editing & review rules:") {
+	if err != nil || len(prTools) != 20 || !strings.Contains(prMsgs[0].Content, "Catalog editing & review rules:") {
 		t.Fatalf("historical PR conversation did not restore PR toolset and rules: tools=%d err=%v", len(prTools), err)
+	}
+}
+
+func TestChatCannotResumeRetiredMissionTool(t *testing.T) {
+	// An old conversation may still contain the retired tool and its result.
+	call := ToolCall{ID: "legacy", Type: "function"}
+	call.Function.Name, call.Function.Arguments = "assistant_mission", `{}`
+	history := []Message{
+		{Role: "assistant", ToolCalls: []ToolCall{call}},
+		{Role: "tool", ToolCallID: call.ID, Content: `{}`},
+	}
+	call.ID = "retry"
+	f := &runtimeFixture{responses: []CompletionResponse{
+		{Message: Message{ToolCalls: []ToolCall{call}}},
+		{Message: Message{Content: "stopped"}},
+	}}
+	var toolErr error
+	run, err := runCompletion(t.Context(), f, &catalog.Store{}, catalog.User{ID: "owner"}, ChatRequest{
+		ClientRequestID: uuid.NewString(),
+		afterTool: func(_ ToolCall, _ any, e error) error {
+			toolErr = e
+			return nil
+		},
+	}, chatMessages(history, "continue"), true, "chat", "")
+	if err != nil || run.Answer != "stopped" || toolErr == nil || toolErr.Error() != "unknown_tool" {
+		t.Fatalf("retired tool replay: err=%v answer=%q tool=%v", err, run.Answer, toolErr)
 	}
 }

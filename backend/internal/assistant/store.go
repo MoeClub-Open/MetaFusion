@@ -9,11 +9,9 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/metafusion/metafusion-app/internal/catalog"
 	"github.com/metafusion/metafusion-app/internal/publicweb"
 )
 
@@ -24,58 +22,22 @@ type Store struct {
 	// CompletionClient is an optional code-only test transport. Production leaves
 	// it nil so every connection uses the shared publicweb DNS validation.
 	CompletionClient *http.Client
-	localExecDisabled atomic.Bool
-	chatWake          chan struct{}
-	activeChatsMu     sync.Mutex
-	activeChats       map[string]activeChatRun
-	wakeSubs          wakeListenerState
+	activeChatsMu    sync.Mutex
+	activeChats      map[string]activeChatRun
+	wakeSubs         wakeListenerState
 	bg               sync.WaitGroup
-	missionsMu       sync.Mutex
-	missions         *MissionEngine
 }
 
 func NewStore(db *sql.DB, key []byte) *Store {
 	return &Store{
 		DB:            db,
 		EncryptionKey: append([]byte(nil), key...),
-		chatWake:      make(chan struct{}, 1),
 		activeChats:   map[string]activeChatRun{},
 		wakeSubs:      wakeListenerState{subs: map[uint64]func(string){}},
 	}
 }
-func (s *Store) LocalExecution() bool {
-	return s == nil || !s.localExecDisabled.Load()
-}
-func (s *Store) SetLocalExecution(enabled bool) {
-	if s != nil {
-		s.localExecDisabled.Store(!enabled)
-	}
-}
-func (s *Store) signalChatWake() {
-	if s == nil || s.chatWake == nil {
-		return
-	}
-	select {
-	case s.chatWake <- struct{}{}:
-	default:
-	}
-}
-func (s *Store) EnsureMissionEngine(cat *catalog.Store) *MissionEngine {
-	s.missionsMu.Lock()
-	defer s.missionsMu.Unlock()
-	if s.missions == nil && cat != nil {
-		s.missions = NewMissionEngine(s, cat)
-	}
-	return s.missions
-}
+
 func (s *Store) Wait() {
-	s.missionsMu.Lock()
-	m := s.missions
-	s.missionsMu.Unlock()
-	if m != nil {
-		m.stopAll()
-		m.Wait()
-	}
 	s.bg.Wait()
 }
 func (s *Store) CredentialsAvailable() bool { return len(s.EncryptionKey) == 32 }

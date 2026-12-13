@@ -44,26 +44,21 @@ var curatorTools = []string{
 	"catalog_pull_request_list", "catalog_pull_request_get", "catalog_commit_get", "catalog_version_read",
 }
 
-func (s *Service) RunFinding(ctx context.Context, finding Finding, trigger string) (Run, error) {
-	return s.runFinding(ctx, finding, trigger, "", taskRole(finding), "")
-}
-func (s *Service) runFinding(ctx context.Context, finding Finding, trigger, parent, role, instruction string) (Run, error) {
+func (s *Service) runFinding(ctx context.Context, finding Finding, parent, role, instruction string) (Run, error) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
 	settings, err := s.executionSettings(ctx, finding.Code)
 	if err != nil {
-		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer stop()
-		return Run{}, errors.Join(err, s.releaseFinding(cleanup, finding.ID))
+		return Run{}, s.abortClaim(ctx, finding, err)
 	}
 	progress, err := s.loadProgress(ctx, finding)
 	if err != nil {
-		return Run{}, err
+		return Run{}, s.abortClaim(ctx, finding, err)
 	}
 	initial, _ := json.Marshal(progress)
-	run, err := s.createRun(ctx, kindAgent, trigger, &finding, initial, parent, role)
+	run, err := s.createRun(ctx, kindAgent, triggerSchedule, &finding, initial, parent, role)
 	if err != nil {
-		return Run{}, err
+		return Run{}, s.abortClaim(ctx, finding, err)
 	}
 	finish := func(status, decisionText, reason string, sources []string, merged, autoMerged bool, next time.Time) (Run, error) {
 		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -124,53 +119,32 @@ func (s *Service) runFinding(ctx context.Context, finding Finding, trigger, pare
 			}
 			return fail("curator_entity_read_failed", backoff(finding.Attempts))
 		}
-		modelID := settings.Execution.ChildModelID
-		effort := settings.Execution.ChildReasoningEffort
-		if modelID == "" {
-			modelID = settings.ModelID
-			if effort == "" {
-				effort = settings.Execution.ReasoningEffort
-			}
+		opt := s.agentOptions(ctx, settings, user, &run, finding.Code)
+		opt.SystemPrompt = curatorSystemPrompt
+		opt.Task = buildTask(finding, entity) + progress.taskContext()
+		if instruction != "" {
+			opt.Task += "\n主 Agent 分工补充：" + instruction
 		}
-		if modelID == "" {
-			as, e := s.Assistant.GetSettings(ctx)
-			if e != nil {
-				return fail("curator_assistant_settings_failed", backoff(finding.Attempts))
+		opt.Purpose = "curator:" + finding.Code
+		opt.EntityID = finding.EntityID
+		opt.AllowedTools = curatorTools
+		opt.MaxRounds = 10
+		opt.Timeout = 150 * time.Second
+		opt.BeforeTool = func(call assistant.ToolCall) (assistant.ToolCall, error) {
+			if e := opt.BeforeCompletion(); e != nil {
+				return call, e
 			}
-			modelID = as.DefaultModelID
-		}
-		run.ModelID = modelID
-		budget := &assistant.CreditBudget{PurposePrefix: "curator:", MonthlyLimit: settings.MonthlyCreditAllowance}
-		active := func() error {
-			current, e := s.executionSettings(ctx, finding.Code)
-			if e == nil {
-				budget.MonthlyLimit = current.MonthlyCreditAllowance
+			prepared, e := progress.prepare(call, run.ID)
+			if e == nil && workspaceMutation(call.Function.Name) {
+				e = s.saveProgress(ctx, finding, &run, &progress)
 			}
-			return e
+			return prepared, e
 		}
-		result, err = assistant.RunAgent(ctx, s.Assistant, s.Catalog, assistant.AgentOptions{
-			User: user, ModelID: modelID, ReasoningEffort: effort, SystemPrompt: curatorSystemPrompt,
-			BillingUserID: s.modelBillingUser(ctx, settings, modelID),
-			SearchProviderID: settings.Execution.SearchProviderID, SearchBYOProviderID: settings.Execution.SearchBYOProviderID, SearchUserID: searchBillingUser(settings),
-			Checkpoint: func(result assistant.CompletionRun) error { return s.checkpointRun(ctx, &run, result) },
-			Task:       buildTask(finding, entity) + progress.taskContext() + "\n主 Agent 分工补充：" + instruction, Purpose: "curator:" + finding.Code,
-			EntityID: finding.EntityID, RequestID: run.ID, AllowedTools: curatorTools,
-			MaxRounds: 10, Timeout: 150 * time.Second, CreditBudget: budget, BeforeCompletion: active,
-			BeforeTool: func(call assistant.ToolCall) (assistant.ToolCall, error) {
-				if e := active(); e != nil {
-					return call, e
-				}
-				prepared, e := progress.prepare(call, run.ID)
-				if e == nil && workspaceMutation(call.Function.Name) {
-					e = s.saveProgress(ctx, finding, &run, &progress)
-				}
-				return prepared, e
-			},
-			AfterTool: func(call assistant.ToolCall, value any, toolErr error) error {
-				progress.observe(call, value, toolErr)
-				return s.saveProgress(ctx, finding, &run, &progress)
-			},
-		})
+		opt.AfterTool = func(call assistant.ToolCall, value any, toolErr error) error {
+			progress.observe(call, value, toolErr)
+			return s.saveProgress(ctx, finding, &run, &progress)
+		}
+		result, err = assistant.RunAgent(ctx, s.Assistant, s.Catalog, opt)
 		run.InputTokens, run.OutputTokens, run.Credits = result.Usage.InputTokens, result.Usage.OutputTokens, result.CreditsSpent
 		if err != nil {
 			if errors.Is(err, ErrInactive) || errors.Is(err, ErrLeaseLost) || errors.Is(err, context.Canceled) {

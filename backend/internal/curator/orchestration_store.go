@@ -185,8 +185,14 @@ func (s *Service) checkpointRun(ctx context.Context, run *Run, result assistant.
 	run.Credits = result.CreditsSpent
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	_, err := s.Catalog.DB.ExecContext(cleanup, `UPDATE curator.runs SET messages=$2,input_tokens=$3,output_tokens=$4,credits=$5,model_id=$6 WHERE id=$1 AND status='running'`, run.ID, assistantJSON(result.Messages), run.InputTokens, run.OutputTokens, run.Credits, nullableID(run.ModelID))
-	return err
+	res, err := s.Catalog.DB.ExecContext(cleanup, `UPDATE curator.runs SET messages=$2,input_tokens=$3,output_tokens=$4,credits=$5,model_id=$6 WHERE id=$1 AND status='running'`, run.ID, assistantJSON(result.Messages), run.InputTokens, run.OutputTokens, run.Credits, nullableID(run.ModelID))
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return ErrConflict
+	}
+	return nil
 }
 
 func assistantJSON(v any) []byte { b, _ := json.Marshal(v); return b }
@@ -220,14 +226,15 @@ func (s *Service) dueTasks(ctx context.Context, settings Settings) ([]Finding, e
 }
 
 func (s *Service) claimTask(ctx context.Context, id string) (Finding, error) {
-	res, err := s.Catalog.DB.ExecContext(ctx, `UPDATE curator.findings SET status='running',attempts=attempts+1,updated_at=now() WHERE id=$1 AND status IN ('open','failed') AND next_attempt_at<=now()`, id)
-	if err != nil {
-		return Finding{}, err
-	}
-	if n, _ := res.RowsAffected(); n != 1 {
+	// Return the exact attempt we claimed, without a second read racing recovery.
+	f, err := scanFinding(s.Catalog.DB.QueryRowContext(ctx, `WITH claimed AS (
+		UPDATE curator.findings SET status='running',attempts=attempts+1,updated_at=now()
+		WHERE id=$1 AND status IN ('open','failed') AND next_attempt_at<=now() RETURNING *
+	) SELECT `+findingColumns+` FROM claimed f LEFT JOIN catalog.entities e ON e.id=f.entity_id`, id))
+	if errors.Is(err, sql.ErrNoRows) {
 		return Finding{}, ErrConflict
 	}
-	return s.GetFinding(ctx, id)
+	return f, err
 }
 
 func taskRole(f Finding) string {
@@ -303,16 +310,10 @@ func (s *Service) Children(ctx context.Context, parent string) ([]Run, error) {
 	defer rows.Close()
 	out := []Run{}
 	for rows.Next() {
-		var r Run
-		var mid string
-		var messages []byte
-		if err := rows.Scan(&r.ID, &r.FindingID, &r.EntityID, &r.Kind, &r.Trigger, &r.Status, &mid, &r.Decision, &r.Reason,
-			&r.Sources, &r.ToolTrace, &r.Detail, &r.WorkspaceID, &r.PullRequestID, &r.Merged, &r.AutoMerged,
-			&r.Error, &r.InputTokens, &r.OutputTokens, &r.Credits, &r.StartedAt, &r.FinishedAt, &r.CreatedAt, &r.ParentRunID, &r.Role, &messages); err != nil {
+		r, err := scanRun(rows)
+		if err != nil {
 			return nil, err
 		}
-		r.ModelID = mid
-		_ = json.Unmarshal(messages, &r.Messages)
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -369,7 +370,7 @@ func (s *Service) delegate(ctx context.Context, parent Run, task Finding, role, 
 	if role == "review" {
 		return s.runReview(ctx, finding, parent.ID, instruction)
 	}
-	return s.runFinding(ctx, finding, triggerSchedule, parent.ID, role, instruction)
+	return s.runFinding(ctx, finding, parent.ID, role, instruction)
 }
 
 func taskDescription(f Finding) map[string]any {

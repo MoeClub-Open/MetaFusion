@@ -20,7 +20,7 @@ import (
 	"github.com/metafusion/metafusion-app/internal/catalog"
 )
 
-func TestMissionActorPreservesFullCatalogIdentity(t *testing.T) {
+func TestChatActorPreservesFullCatalogIdentity(t *testing.T) {
 	src := catalog.User{
 		ID:                  uuid.NewString(),
 		Username:            "pat-curator",
@@ -33,30 +33,26 @@ func TestMissionActorPreservesFullCatalogIdentity(t *testing.T) {
 		TokenName:           "ci-agent",
 		TokenVersion:        7,
 	}
-	actor := ActorFromCatalogUser(src)
+	actor := chatActorFromUser(src)
 	raw, err := json.Marshal(actor)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var decoded MissionActor
+	var decoded chatActor
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	direct := decoded.catalogUser(false)
+	direct := decoded.catalogUser()
 	if !direct.FromPAT || !direct.CatalogReviewExempt || direct.TokenName != "ci-agent" || direct.TokenVersion != 7 || direct.Email != src.Email || len(direct.Groups) != 2 {
 		t.Fatalf("actor lost identity fields across JSON round-trip: %+v", direct)
 	}
-	prOnly := decoded.catalogUser(true)
-	if prOnly.Can(catalog.PermissionReviewBypass) || prOnly.CatalogReviewExempt || prOnly.CanBypassReview() {
-		t.Fatalf("preferPR must clear both PermissionReviewBypass and CatalogReviewExempt: %+v", prOnly)
+	if !direct.CanBypassReview() {
+		t.Fatal("chat lost the caller's review exemption")
 	}
-
-	adminActor := ActorFromCatalogUser(catalog.User{ID: uuid.NewString(), Username: "root", Permissions: []string{"*"}})
-	if !adminActor.catalogUser(false).CanBypassReview() {
-		t.Fatal("admin actor with preferPR=false should retain CanBypassReview")
-	}
-	if adminActor.catalogUser(true).CanBypassReview() {
-		t.Fatal("admin actor with preferPR=true must have ForcePullRequest enforced")
+	src.ForcePullRequest = true
+	src.Permissions = []string{"*"}
+	if chatActorFromUser(src).catalogUser().CanBypassReview() {
+		t.Fatal("chat dropped forced PR policy")
 	}
 }
 
@@ -279,11 +275,6 @@ func TestBackgroundChatEnqueueClaimAndStaleRecovery(t *testing.T) {
 	}
 	db := openFakeExecDB(t, st)
 	store := NewStore(db, nil)
-	store.SetLocalExecution(false)
-	if store.LocalExecution() {
-		t.Fatal("expected LocalExecution to be false when disabled")
-	}
-
 	conv := Conversation{ID: convID, OwnerID: owner.ID, Title: "Test"}
 	req := ChatRequest{ConversationID: convID, ClientRequestID: reqID, Message: "hello", Background: true}
 	msgs := chatMessages(nil, "hello")
@@ -331,18 +322,10 @@ func TestBackgroundChatEnqueueClaimAndStaleRecovery(t *testing.T) {
 		t.Fatalf("dangling tool call was not repaired with unknown marker: %+v err=%v", repaired, err)
 	}
 
-	// Verify remote MissionEngine Wake / Interrupt emit pg_notify without spawning local goroutines.
-	cat := &catalog.Store{DB: db}
-	eng := store.EnsureMissionEngine(cat)
-	missionID := uuid.NewString()
-	eng.Wake(missionID)
-	eng.Interrupt(missionID)
 	st.mu.Lock()
-	notes := append([]string(nil), st.notifications...)
-	st.mu.Unlock()
-	wantWake, wantStop := "mission:"+missionID, "mission_stop:"+missionID
-	if len(notes) < 3 || notes[len(notes)-2] != wantWake || notes[len(notes)-1] != wantStop {
-		t.Fatalf("expected remote mission notifications %q and %q, got %v", wantWake, wantStop, notes)
+	defer st.mu.Unlock()
+	if len(st.notifications) != 1 || st.notifications[0] != "chat:"+reqID {
+		t.Fatalf("unexpected notifications: %v", st.notifications)
 	}
 }
 
@@ -425,18 +408,18 @@ func TestCheckActorCredentialsFailsClosedOnAuthFailure(t *testing.T) {
 
 	cat := &catalog.Store{Creds: catalog.NewCredentialsChecker(srv.URL, "svc-token")}
 	mode = 0
-	if err := checkActorCredentials(context.Background(), cat, MissionActor{ID: "u0", TokenVersion: 1}); !errors.Is(err, errAuthUnavailable) {
+	if err := checkActorCredentials(context.Background(), cat, chatActor{ID: "u0", TokenVersion: 1}); !errors.Is(err, errAuthUnavailable) {
 		t.Fatalf("expected errAuthUnavailable on upstream 500, got %v", err)
 	}
 	mode = 1
-	if err := checkActorCredentials(context.Background(), cat, MissionActor{ID: "u1", TokenVersion: 4}); !errors.Is(err, errActorReauthRequired) {
+	if err := checkActorCredentials(context.Background(), cat, chatActor{ID: "u1", TokenVersion: 4}); !errors.Is(err, errActorReauthRequired) {
 		t.Fatalf("expected errActorReauthRequired on stale token_version, got %v", err)
 	}
-	if err := checkActorCredentials(context.Background(), cat, MissionActor{ID: "u1", TokenVersion: 5}); err != nil {
+	if err := checkActorCredentials(context.Background(), cat, chatActor{ID: "u1", TokenVersion: 5}); err != nil {
 		t.Fatalf("expected matching token_version to succeed, got %v", err)
 	}
 	mode = 2
-	if err := checkActorCredentials(context.Background(), cat, MissionActor{ID: "u2", FromPAT: true}); !errors.Is(err, errActorReauthRequired) {
+	if err := checkActorCredentials(context.Background(), cat, chatActor{ID: "u2", FromPAT: true}); !errors.Is(err, errActorReauthRequired) {
 		t.Fatalf("expected errActorReauthRequired on banned PAT actor, got %v", err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"strings"
 	"sync"
@@ -112,8 +113,6 @@ func (s *Store) dispatchWake(extra string) {
 		return
 	}
 	switch {
-	case extra == "" || strings.HasPrefix(extra, "chat:"):
-		s.signalChatWake()
 	case strings.HasPrefix(extra, "chat_cancel:"):
 		s.cancelActiveChat(strings.TrimPrefix(extra, "chat_cancel:"))
 	case strings.HasPrefix(extra, "chat_cancel_conv:"):
@@ -167,8 +166,55 @@ func (s *Store) SubscribeWake(ctx context.Context, onNotify func(string)) {
 	}()
 }
 
+// Keep the actor snapshot compatible with already queued chat requests.
+type chatActor struct {
+	ID                  string   `json:"id"`
+	Username            string   `json:"username"`
+	Email               string   `json:"email,omitempty"`
+	Groups              []string `json:"groups,omitempty"`
+	Permissions         []string `json:"permissions,omitempty"`
+	FromPAT             bool     `json:"from_pat,omitempty"`
+	CatalogReviewExempt bool     `json:"catalog_review_exempt,omitempty"`
+	IsThirdParty        bool     `json:"is_third_party,omitempty"`
+	TokenName           string   `json:"token_name,omitempty"`
+	ForcePullRequest    bool     `json:"force_pull_request,omitempty"`
+	TokenVersion        int64    `json:"token_version,omitempty"`
+}
+
+func chatActorFromUser(u catalog.User) chatActor {
+	return chatActor{
+		ID:                  u.ID,
+		Username:            u.Username,
+		Email:               u.Email,
+		Groups:              append([]string(nil), u.Groups...),
+		Permissions:         append([]string(nil), u.Permissions...),
+		FromPAT:             u.FromPAT,
+		CatalogReviewExempt: u.CatalogReviewExempt,
+		IsThirdParty:        u.IsThirdParty,
+		TokenName:           u.TokenName,
+		TokenVersion:        u.TokenVersion,
+		ForcePullRequest:    u.ForcePullRequest,
+	}
+}
+
+func (a chatActor) catalogUser() catalog.User {
+	return catalog.User{
+		ID:                  a.ID,
+		Username:            a.Username,
+		Email:               a.Email,
+		Groups:              append([]string(nil), a.Groups...),
+		Permissions:         append([]string(nil), a.Permissions...),
+		FromPAT:             a.FromPAT,
+		CatalogReviewExempt: a.CatalogReviewExempt,
+		ForcePullRequest:    a.ForcePullRequest,
+		IsThirdParty:        a.IsThirdParty,
+		TokenName:           a.TokenName,
+		TokenVersion:        a.TokenVersion,
+	}
+}
+
 type chatExecutionPayload struct {
-	Actor        MissionActor `json:"actor"`
+	Actor        chatActor    `json:"actor"`
 	Request      ChatRequest  `json:"request"`
 	Conversation Conversation `json:"conversation"`
 	Messages     []Message    `json:"messages"`
@@ -348,7 +394,7 @@ func ListenAgentWake(ctx context.Context, dsn string, onNotify func(string)) <-c
 	return exited
 }
 
-func checkActorCredentials(ctx context.Context, cat *catalog.Store, actor MissionActor) error {
+func checkActorCredentials(ctx context.Context, cat *catalog.Store, actor chatActor) error {
 	if cat == nil || cat.Creds == nil || !cat.Creds.Enabled() || actor.ID == "" {
 		return nil
 	}
@@ -401,7 +447,7 @@ func (s *Store) enqueueBackgroundChat(ctx context.Context, u catalog.User, req C
 		return err
 	}
 	payloadBytes, err := json.Marshal(chatExecutionPayload{
-		Actor:        ActorFromCatalogUser(u),
+		Actor:        chatActorFromUser(u),
 		Request:      req,
 		Conversation: conv,
 		Messages:     messages,
@@ -452,7 +498,6 @@ func (s *Store) RunBackgroundChats(ctx context.Context, cat *catalog.Store) {
 		case <-ctx.Done():
 			return
 		case <-wake:
-		case <-s.chatWake:
 		case <-ticker.C:
 		}
 		s.recoverStaleBackgroundChats(ctx)
@@ -515,7 +560,15 @@ func (s *Store) executeBackgroundChat(ctx context.Context, cat *catalog.Store, w
 	if err := json.Unmarshal(job.payload, &payload); err != nil {
 		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		_ = s.DB.QueryRowContext(finishCtx, `UPDATE assistant.chat_requests SET status='failed',response=jsonb_build_object('request_id',$1::text,'status','failed','error','assistant_request_failed'),execution_payload='{}'::jsonb,lease_owner='',lease_until=NULL,updated_at=now() WHERE id=$1 AND status='pending' RETURNING id::text`, job.id).Scan(new(string))
+		// Recover both IDs from the queue row even when the saved request cannot be decoded.
+		_, finishErr := s.DB.ExecContext(finishCtx, `UPDATE assistant.chat_requests
+			SET status='failed',response=jsonb_build_object('request_id',id::text,'conversation_id',COALESCE(conversation_id::text,''),
+				'status','failed','error','assistant_request_failed'),
+				execution_payload='{}'::jsonb,lease_owner='',lease_until=NULL,updated_at=now()
+			WHERE id=$1 AND status='pending' AND lease_owner=$2 AND lease_until>clock_timestamp()`, job.id, workerID)
+		if finishErr != nil {
+			slog.Error("failed to persist malformed chat failure", "request_id", job.id, "code", safeRuntimeCode(finishErr))
+		}
 		return
 	}
 
@@ -535,7 +588,7 @@ func (s *Store) executeBackgroundChat(ctx context.Context, cat *catalog.Store, w
 				return
 			case <-ticker.C:
 				renewCtx, cancel := context.WithTimeout(context.WithoutCancel(runCtx), 5*time.Second)
-				res, err := s.DB.ExecContext(renewCtx, `UPDATE assistant.chat_requests SET lease_until=now()+interval '45 seconds' WHERE id=$1 AND status='pending' AND lease_owner=$2`, job.id, workerID)
+				res, err := s.DB.ExecContext(renewCtx, `UPDATE assistant.chat_requests SET lease_until=now()+interval '45 seconds' WHERE id=$1 AND status='pending' AND lease_owner=$2 AND lease_until>clock_timestamp()`, job.id, workerID)
 				cancel()
 				if err == nil {
 					if n, _ := res.RowsAffected(); n == 0 {
@@ -562,7 +615,7 @@ func (s *Store) executeBackgroundChat(ctx context.Context, cat *catalog.Store, w
 		}
 		vctx, cancel := context.WithTimeout(context.WithoutCancel(runCtx), 5*time.Second)
 		var curStatus, curLeaseOwner string
-		err := s.DB.QueryRowContext(vctx, `SELECT status, COALESCE(lease_owner, '') FROM assistant.chat_requests WHERE id=$1 AND owner_id=$2`, job.id, job.ownerID).Scan(&curStatus, &curLeaseOwner)
+		err := s.DB.QueryRowContext(vctx, `SELECT status, COALESCE(lease_owner, '') FROM assistant.chat_requests WHERE id=$1 AND owner_id=$2 AND lease_until>clock_timestamp()`, job.id, job.ownerID).Scan(&curStatus, &curLeaseOwner)
 		cancel()
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && (curStatus != "pending" || curLeaseOwner != workerID)) {
 			leaseLost.Store(true)
@@ -606,7 +659,7 @@ func (s *Store) executeBackgroundChat(ctx context.Context, cat *catalog.Store, w
 	runErr := checkActorCredentials(runCtx, cat, payload.Actor)
 	if runErr == nil {
 		execCtx, cancelExec := context.WithTimeout(runCtx, 5*time.Minute)
-		run, runErr = runCompletion(execCtx, s, cat, payload.Actor.catalogUser(false), req, messages, true, "chat", "")
+		run, runErr = runCompletion(execCtx, s, cat, payload.Actor.catalogUser(), req, messages, true, "chat", "")
 		cancelExec()
 	}
 	cancelRun()
@@ -627,7 +680,9 @@ func (s *Store) executeBackgroundChat(ctx context.Context, cat *catalog.Store, w
 	}
 	finishCtx, cancelFinish := context.WithTimeout(withChatLeaseOwner(context.WithoutCancel(ctx), workerID), 10*time.Second)
 	defer cancelFinish()
-	_ = s.finishChat(finishCtx, job.ownerID, job.id, conv, response)
+	if err := s.finishChat(finishCtx, job.ownerID, job.id, conv, response); err != nil && !errors.Is(err, errChatLeaseLost) {
+		slog.Error("background chat persistence failed", "request_id", job.id, "code", safeRuntimeCode(err))
+	}
 }
 
 func (s *Store) recoverStaleBackgroundChats(ctx context.Context) {

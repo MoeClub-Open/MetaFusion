@@ -12,7 +12,7 @@ var (
 	chatCoreToolNames = []string{
 		"catalog_search", "catalog_get", "catalog_relationships", "catalog_definitions",
 		"external_sources", "external_source_query", "public_fetch", "public_wiki",
-		"web_search", "web_fetch", "assistant_mission", "assistant_load_tools",
+		"web_search", "web_fetch", "assistant_load_tools",
 	}
 	chatToolsetOrder  = []string{"edit", "pr", "version"}
 	chatToolsetGroups = map[string][]string{
@@ -50,7 +50,6 @@ var (
 			return nil, err
 		}
 		tools = append(tools, searchTools()...)
-		tools = append(tools, missionChatTools()...)
 		tools = append(tools, chatToolsetTools()...)
 		return tools, nil
 	})

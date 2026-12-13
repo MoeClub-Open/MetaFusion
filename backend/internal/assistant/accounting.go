@@ -306,39 +306,8 @@ func (s *Store) Reserve(ctx context.Context, in ReserveRequest) (Reservation, er
 		if b.AvailableCredits < credits {
 			return Reservation{}, ErrInsufficientCredits
 		}
-		if in.CreditBudget != nil {
-			budget := in.CreditBudget
-			if budget.PurposePrefix == "" && !budget.EnforceTotal {
-				return Reservation{}, ErrBudgetExceeded
-			}
-			if budget.PurposePrefix != "" {
-				if budget.MonthlyLimit <= 0 || !strings.HasPrefix(in.Purpose, budget.PurposePrefix) {
-					return Reservation{}, ErrBudgetExceeded
-				}
-				var committed int64
-				committed, err = budgetCommitted(ctx, tx, in.UserID, budget.PurposePrefix, month)
-				if err != nil {
-					return Reservation{}, err
-				}
-				total, e := addAmounts(committed, credits)
-				if e != nil || total > budget.MonthlyLimit {
-					return Reservation{}, ErrBudgetExceeded
-				}
-			}
-			if budget.EnforceTotal {
-				if budget.TotalLimit <= 0 || budget.TotalPrefix == "" || !strings.HasPrefix(in.Purpose, budget.TotalPrefix) {
-					return Reservation{}, ErrBudgetExceeded
-				}
-				var committed int64
-				committed, err = totalBudgetCommitted(ctx, tx, in.UserID, budget.TotalPrefix)
-				if err != nil {
-					return Reservation{}, err
-				}
-				total, e := addAmounts(committed, credits)
-				if e != nil || total > budget.TotalLimit {
-					return Reservation{}, ErrBudgetExceeded
-				}
-			}
+		if err = checkCreditBudget(ctx, tx, in.CreditBudget, in.UserID, in.Purpose, month, credits); err != nil {
+			return Reservation{}, err
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE assistant.accounts SET reserved_credits=reserved_credits+$2,updated_at=now() WHERE user_id=$1`, in.UserID, credits); err != nil {
 			return Reservation{}, err

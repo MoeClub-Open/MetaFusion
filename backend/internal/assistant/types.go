@@ -2,6 +2,8 @@
 package assistant
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"time"
@@ -146,9 +148,8 @@ type ReserveRequest struct {
 type CreditBudget struct {
 	PurposePrefix string
 	MonthlyLimit  int64
-	TotalPrefix   string
-	EnforceTotal  bool
-	TotalLimit    int64
+	// ReadLimit runs in the reservation transaction so an in-flight turn observes a newly lowered cap.
+	ReadLimit func(context.Context, *sql.Tx) (int64, error)
 }
 type Reservation struct {
 	ReserveRequest
@@ -161,22 +162,22 @@ type Reservation struct {
 	CreatedAt            time.Time `json:"created_at"`
 }
 type UsageRecord struct {
-	ID            string     `json:"id"`
-	UserID        string     `json:"user_id"`
-	ProviderID    string     `json:"provider_id"`
-	ModelID       string     `json:"model_id"`
-	BYOProviderID string     `json:"byo_provider_id,omitempty"`
-	Purpose       string     `json:"purpose"`
-	EntityID        string     `json:"entity_id,omitempty"`
-	Status          string     `json:"status"`
-	Error           string     `json:"error,omitempty"`
-	Usage           TokenUsage `json:"usage"`
-	UsageEstimated  bool       `json:"usage_estimated"`
-	Credits         int64      `json:"credits"`
-	CostMicroUSD    int64      `json:"cost_microusd"`
-	PriceSnapshot   Model      `json:"price_snapshot"`
-	CreatedAt       time.Time  `json:"created_at"`
-	SettledAt       *time.Time `json:"settled_at,omitempty"`
+	ID             string     `json:"id"`
+	UserID         string     `json:"user_id"`
+	ProviderID     string     `json:"provider_id"`
+	ModelID        string     `json:"model_id"`
+	BYOProviderID  string     `json:"byo_provider_id,omitempty"`
+	Purpose        string     `json:"purpose"`
+	EntityID       string     `json:"entity_id,omitempty"`
+	Status         string     `json:"status"`
+	Error          string     `json:"error,omitempty"`
+	Usage          TokenUsage `json:"usage"`
+	UsageEstimated bool       `json:"usage_estimated"`
+	Credits        int64      `json:"credits"`
+	CostMicroUSD   int64      `json:"cost_microusd"`
+	PriceSnapshot  Model      `json:"price_snapshot"`
+	CreatedAt      time.Time  `json:"created_at"`
+	SettledAt      *time.Time `json:"settled_at,omitempty"`
 }
 type BudgetUsage struct {
 	Scope            string    `json:"scope"`

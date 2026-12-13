@@ -18,9 +18,8 @@ import (
 )
 
 type HTTP struct {
-	Store    *Store
-	Catalog  *catalog.Store
-	Missions *MissionEngine
+	Store   *Store
+	Catalog *catalog.Store
 }
 
 func decodeBody(c *gin.Context, v any) bool {
@@ -180,7 +179,6 @@ func (h HTTP) Register(api *gin.RouterGroup) {
 	self.POST("/generated/:entity_id", h.generate)
 	admin := a.Group("/admin", assistantIdentity(true))
 	h.registerSearch(self, admin)
-	h.registerMissions(self, admin)
 	admin.GET("/settings", func(c *gin.Context) { v, e := h.Store.GetSettings(c.Request.Context()); writeResponse(c, v, e) })
 	admin.PUT("/settings", func(c *gin.Context) {
 		var in Settings
@@ -416,7 +414,7 @@ func (h HTTP) chat(c *gin.Context) {
 	if balance, bErr := h.Store.SyncCredits(c.Request.Context(), u.ID); bErr == nil {
 		initial.Balance = balance
 	}
-	if in.Background && !h.Store.LocalExecution() {
+	if in.Background {
 		if err = h.Store.enqueueBackgroundChat(c.Request.Context(), u, in, conv, initial, messages); err != nil {
 			writeResponse(c, nil, err)
 			return
@@ -472,10 +470,6 @@ func (h HTTP) chat(c *gin.Context) {
 		}
 		done <- response
 	}()
-	if in.Background {
-		c.JSON(200, initial)
-		return
-	}
 	select {
 	case response := <-done:
 		if response.Error == "assistant_response_persistence_failed" {

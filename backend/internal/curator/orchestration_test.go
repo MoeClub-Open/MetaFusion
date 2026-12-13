@@ -19,7 +19,8 @@ type managerTransport func(*http.Request) (*http.Response, error)
 
 func (f managerTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func TestPostgresManagerDelegatesAndPersistsChild(t *testing.T) {
+func enabledCuratorFixture(t *testing.T) (*Service, Settings) {
+	t.Helper()
 	s := curatorFixture(t)
 	ctx := t.Context()
 	s.Assistant = assistant.NewStore(s.Catalog.DB, bytes.Repeat([]byte{0x42}, 32))
@@ -50,6 +51,103 @@ func TestPostgresManagerDelegatesAndPersistsChild(t *testing.T) {
 	if err = s.discoverReviews(ctx, settings); err != nil {
 		t.Fatal(err)
 	}
+	return s, settings
+}
+
+func TestPostgresScheduledFindingSkipsManagerModel(t *testing.T) {
+	s, settings := enabledCuratorFixture(t)
+	ctx := t.Context()
+	settings.AllowStructures = true
+	settings.Execution.MaxChildren = 1
+	settings, err := s.SaveSettings(ctx, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		id := insertEntity(t, s, `{"pictures":null}`)
+		if _, err = s.UpsertFindings(ctx, []candidate{{EntityID: id, Kind: "work", Code: CodeWorkMissingForm, Severity: severityWarning, Priority: 2, Signature: "form"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := 0
+	s.Assistant.CompletionClient = &http.Client{Transport: managerTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		data, _ := io.ReadAll(r.Body)
+		if bytes.Contains(data, []byte("curator_delegate")) {
+			t.Error("automatic finding reached manager model")
+		}
+		message := map[string]any{"role": "assistant", "content": `{"decision":"no_change","reason":"没有可靠来源"}`}
+		response := assistantJSON(map[string]any{"choices": []any{map[string]any{"message": message}}, "usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 10}})
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(response))}, nil
+	})}
+	tasks, err := s.dueTasks(ctx, settings)
+	if err != nil || len(tasks) != 2 {
+		t.Fatalf("tasks=%v err=%v", tasks, err)
+	}
+	run, err := s.runManager(ctx, settings, tasks)
+	if err != nil || run.Status != "completed" || calls != 1 || run.Credits != 0 || run.ModelID != "" {
+		t.Fatalf("automatic run=%+v calls=%d err=%v", run, calls, err)
+	}
+	children, err := s.Children(ctx, run.ID)
+	if err != nil || len(children) != 1 || children[0].FindingID != tasks[0].ID || children[0].Status != "completed" {
+		t.Fatalf("children=%+v err=%v", children, err)
+	}
+	pending, err := s.dueTasks(ctx, settings)
+	if err != nil || len(pending) != 1 || pending[0].ID != tasks[1].ID {
+		t.Fatalf("remaining=%v err=%v", pending, err)
+	}
+}
+
+func TestPostgresCuratorBudgetAndPauseApplyToNextReservation(t *testing.T) {
+	s, settings := enabledCuratorFixture(t)
+	ctx := t.Context()
+	if err := s.ensureAllowance(ctx, settings); err != nil {
+		t.Fatal(err)
+	}
+	opt := s.agentOptions(ctx, settings, catalog.User{ID: settings.SystemUserID}, &Run{ID: uuid.NewString(), Kind: "manager"}, CodeManualTask)
+	reserve := func() error {
+		_, err := s.Assistant.Reserve(ctx, assistant.ReserveRequest{ID: uuid.NewString(), UserID: opt.BillingUserID, ModelID: opt.ModelID, InputTokens: 1, OutputTokens: 1, Purpose: "curator:manager", CreditBudget: opt.CreditBudget})
+		return err
+	}
+	if err := reserve(); err != nil {
+		t.Fatal(err)
+	}
+	// Reuse the already built options while an administrator changes policy.
+	settings.MonthlyCreditAllowance = 2
+	if _, err := s.SaveSettings(ctx, settings); err != nil {
+		t.Fatal(err)
+	}
+	if err := reserve(); !errors.Is(err, assistant.ErrBudgetExceeded) {
+		t.Fatalf("accepted old budget: %v", err)
+	}
+	if _, err := s.SetPaused(ctx, true, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := reserve(); !errors.Is(err, ErrInactive) {
+		t.Fatalf("accepted reservation after pause: %v", err)
+	}
+}
+
+func TestPostgresFailedChildCreationReleasesClaim(t *testing.T) {
+	s, settings := enabledCuratorFixture(t)
+	ctx := t.Context()
+	f, err := s.AddTask(ctx, TaskInput{ID: uuid.NewString(), Message: "核对一条资料"}, "administrator")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A missing parent forces the child insert to fail after the task was claimed.
+	if _, err = s.delegate(ctx, Run{ID: uuid.NewString()}, f, taskRole(f), ""); err == nil {
+		t.Fatal("unexpected child without parent")
+	}
+	tasks, err := s.dueTasks(ctx, settings)
+	if err != nil || len(tasks) != 1 || tasks[0].ID != f.ID || tasks[0].Attempts != f.Attempts {
+		t.Fatalf("failed start stranded the task: tasks=%+v err=%v", tasks, err)
+	}
+}
+
+func TestPostgresManagerDelegatesAndPersistsChild(t *testing.T) {
+	s, settings := enabledCuratorFixture(t)
+	ctx := t.Context()
 	f, err := s.AddTask(ctx, TaskInput{ID: uuid.NewString(), Message: "核对一条资料"}, "administrator")
 	if err != nil {
 		t.Fatal(err)
@@ -144,6 +242,9 @@ func TestPostgresParentChildCheckpointRecovery(t *testing.T) {
 	}
 	if err = s.recoverInterrupted(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if err = s.checkpointRun(ctx, &child, assistant.CompletionRun{CreditsSpent: 9}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale checkpoint: %v", err)
 	}
 	saved, err := s.GetRun(ctx, child.ID)
 	if err != nil || saved.Status != statusFailed || saved.Credits != 3 || len(saved.Messages) != 1 {

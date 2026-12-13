@@ -75,6 +75,16 @@ func TestPostgresScanHandlesNullMissingAndMalformedPictures(t *testing.T) {
 	}
 }
 
+// Use the scheduler's actual selection and claim paths for recovery tests.
+func claimDueFinding(t *testing.T, s *Service, settings Settings) (Finding, error) {
+	t.Helper()
+	tasks, err := s.dueTasks(t.Context(), settings)
+	if err != nil || len(tasks) == 0 {
+		t.Fatalf("no due tasks: %v", err)
+	}
+	return s.claimTask(t.Context(), tasks[0].ID)
+}
+
 func TestPostgresDisabledQueueAndRestartRecovery(t *testing.T) {
 	s := curatorFixture(t)
 	ctx := t.Context()
@@ -87,7 +97,7 @@ func TestPostgresDisabledQueueAndRestartRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := Settings{AllowStructures: true}
-	finding, err := s.ClaimFinding(ctx, settings)
+	finding, err := claimDueFinding(t, s, settings)
 	if err != nil || finding.Code != CodeWorkMissingForm {
 		t.Fatalf("disabled name task was claimed: %s %v", finding.Code, err)
 	}
@@ -170,7 +180,7 @@ func TestPostgresFinishRejectsSupersededRun(t *testing.T) {
 	if _, err := s.UpsertFindings(ctx, []candidate{{EntityID: id, Kind: "work", Code: CodeWorkMissingForm, Severity: severityWarning, Priority: 2, Signature: "form"}}); err != nil {
 		t.Fatal(err)
 	}
-	f, err := s.ClaimFinding(ctx, Settings{AllowStructures: true})
+	f, err := claimDueFinding(t, s, Settings{AllowStructures: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,6 +190,12 @@ func TestPostgresFinishRejectsSupersededRun(t *testing.T) {
 	}
 	if _, err := s.Catalog.DB.ExecContext(ctx, `UPDATE curator.findings SET last_run_id=$2 WHERE id=$1`, f.ID, uuid.NewString()); err != nil {
 		t.Fatal(err)
+	}
+	if err := s.releaseFinding(ctx, f); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale release: %v", err)
+	}
+	if _, err := s.CreateRun(ctx, kindAgent, triggerSchedule, &f, nil); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale claim: %v", err)
 	}
 	tx, err := s.Catalog.DB.BeginTx(ctx, nil)
 	if err != nil {

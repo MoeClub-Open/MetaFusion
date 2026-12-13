@@ -204,12 +204,31 @@ func budgetCommitted(ctx context.Context, tx *sql.Tx, user, prefix string, month
 	return n, err
 }
 
-func totalBudgetCommitted(ctx context.Context, tx *sql.Tx, user, prefix string) (int64, error) {
-	var n int64
-	err := tx.QueryRowContext(ctx, `SELECT
- (SELECT COALESCE(sum(CASE WHEN status='reserved' THEN reserved_credits ELSE credits END),0) FROM assistant.usage WHERE user_id=$1 AND starts_with(purpose,$2) AND status IN ('reserved','completed','failed','unknown')) +
- (SELECT COALESCE(sum(credits),0) FROM assistant.search_requests WHERE user_id=$1 AND starts_with(purpose,$2) AND status IN ('reserved','completed','unknown'))`, user, prefix).Scan(&n)
-	return n, err
+// Model and search reservations share one monthly cap under the account row lock.
+func checkCreditBudget(ctx context.Context, tx *sql.Tx, budget *CreditBudget, user, purpose string, month time.Time, credits int64) error {
+	if budget == nil {
+		return nil
+	}
+	limit := budget.MonthlyLimit
+	if budget.ReadLimit != nil {
+		var err error
+		limit, err = budget.ReadLimit(ctx, tx)
+		if err != nil {
+			return err
+		}
+	}
+	if budget.PurposePrefix == "" || limit <= 0 || !strings.HasPrefix(purpose, budget.PurposePrefix) {
+		return ErrBudgetExceeded
+	}
+	committed, err := budgetCommitted(ctx, tx, user, budget.PurposePrefix, month)
+	if err != nil {
+		return err
+	}
+	total, err := addAmounts(committed, credits)
+	if err != nil || total > limit {
+		return ErrBudgetExceeded
+	}
+	return nil
 }
 
 func (s *Store) reserveSearch(ctx context.Context, opt SearchOptions, p SearchProvider, operation string, in SearchInput) (*SearchResponse, int64, error) {
@@ -259,34 +278,9 @@ func (s *Store) reserveSearch(ctx context.Context, opt SearchOptions, p SearchPr
 	}
 	now := time.Now().UTC()
 	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-	if opt.Budget != nil && credits > 0 {
-		budget := opt.Budget
-		if budget.PurposePrefix == "" && !budget.EnforceTotal {
-			return nil, 0, ErrBudgetExceeded
-		}
-		if budget.PurposePrefix != "" {
-			if budget.MonthlyLimit <= 0 || !strings.HasPrefix(opt.Purpose, budget.PurposePrefix) {
-				return nil, 0, ErrBudgetExceeded
-			}
-			n, e := budgetCommitted(ctx, tx, opt.UserID, budget.PurposePrefix, month)
-			if e != nil {
-				return nil, 0, e
-			}
-			if n+credits > budget.MonthlyLimit {
-				return nil, 0, ErrBudgetExceeded
-			}
-		}
-		if budget.EnforceTotal {
-			if budget.TotalLimit <= 0 || budget.TotalPrefix == "" || !strings.HasPrefix(opt.Purpose, budget.TotalPrefix) {
-				return nil, 0, ErrBudgetExceeded
-			}
-			n, e := totalBudgetCommitted(ctx, tx, opt.UserID, budget.TotalPrefix)
-			if e != nil {
-				return nil, 0, e
-			}
-			if n+credits > budget.TotalLimit {
-				return nil, 0, ErrBudgetExceeded
-			}
+	if credits > 0 {
+		if err = checkCreditBudget(ctx, tx, opt.Budget, opt.UserID, opt.Purpose, month, credits); err != nil {
+			return nil, 0, err
 		}
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE assistant.accounts SET reserved_credits=reserved_credits+$2,updated_at=now() WHERE user_id=$1`, opt.UserID, credits); err != nil {

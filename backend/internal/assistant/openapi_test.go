@@ -21,6 +21,16 @@ func TestOpenAPIRegisteredRoutes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	HTTP{Catalog: &catalog.Store{}}.Register(router.Group("/api"))
+	for name := range schemas {
+		if strings.HasPrefix(name, "AssistantMission") {
+			t.Fatalf("retired schema: %s", name)
+		}
+	}
+	for path := range paths {
+		if strings.Contains(path, "/missions") {
+			t.Fatalf("retired operation: %s", path)
+		}
+	}
 	routes := map[string]bool{}
 	for _, route := range router.Routes() {
 		segments := strings.Split(strings.TrimPrefix(route.Path, "/api"), "/")

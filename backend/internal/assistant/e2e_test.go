@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -514,7 +515,20 @@ func TestPostgresAssistantHTTPBackgroundChatAndCheckpointPolling(t *testing.T) {
 	if initial.Status != "pending" || initial.RequestID != reqID || initial.ConversationID == "" {
 		t.Fatalf("background chat did not return pending: %+v", initial)
 	}
-	<-entered
+	// Exercise the real durable queue even when API and worker share a test process.
+	job, ok, err := f.s.claimNextBackgroundChat(t.Context(), "test-chat-worker")
+	if err != nil || !ok || job.id != reqID {
+		t.Fatalf("claim chat: %v %v", ok, err)
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); f.s.executeBackgroundChat(t.Context(), f.cat, "test-chat-worker", job) }()
+	select {
+	case <-entered:
+	case <-done:
+		t.Fatal("worker exited before completion call")
+	case <-time.After(5 * time.Second):
+		t.Fatal("worker did not enter model")
+	}
 	convWhileRunning := e2eDecode[Conversation](t, f.request(&f.user, "GET", "/conversations/"+initial.ConversationID, nil, 200))
 	if convWhileRunning.ActiveRequestID != reqID || len(convWhileRunning.Messages) != 1 || convWhileRunning.Messages[0].Content != "Run in background" {
 		t.Fatalf("conversation did not expose active background request and user message: %+v", convWhileRunning)
@@ -525,7 +539,7 @@ func TestPostgresAssistantHTTPBackgroundChatAndCheckpointPolling(t *testing.T) {
 	}
 	f.request(&f.other, "GET", "/requests/"+reqID, nil, 404)
 	release()
-	f.s.Wait()
+	<-done
 	reqDone := e2eDecode[ChatRequestRecord](t, f.request(&f.user, "GET", "/requests/"+reqID, nil, 200))
 	if reqDone.Status != "completed" {
 		t.Fatalf("background request did not finish: %+v", reqDone)
@@ -658,5 +672,59 @@ func TestPostgresAssistantHTTPGeneratedCacheIsFreeAndBYOPrivate(t *testing.T) {
 				t.Fatal("BYO overview charged platform credits or budget")
 			}
 		})
+	}
+}
+
+func TestPostgresMalformedChatReleasesConversation(t *testing.T) {
+	f := assistantE2EFixture(t)
+	ctx := t.Context()
+	req := ChatRequest{Message: "one message", ClientRequestID: uuid.NewString(), Background: true}
+	initial := e2eDecode[ChatResponse](t, f.request(&f.user, "POST", "/chat", req, 200))
+	// A valid JSON object can still have the wrong shape for the worker.
+	if _, err := f.s.DB.Exec(`UPDATE assistant.chat_requests SET execution_payload='{"request":{"message":[]}}' WHERE id=$1`, req.ClientRequestID); err != nil {
+		t.Fatal(err)
+	}
+	job, ok, err := f.s.claimNextBackgroundChat(ctx, "worker")
+	if err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	f.s.executeBackgroundChat(ctx, f.cat, "worker", job)
+	replay := e2eDecode[ChatResponse](t, f.request(&f.user, "POST", "/chat", req, 200))
+	if replay.Status != "failed" || replay.Error != "assistant_request_failed" || replay.RequestID != job.id || replay.ConversationID != initial.ConversationID {
+		t.Fatalf("invalid payload did not yield a stable failure: %+v", replay)
+	}
+	conv := e2eDecode[Conversation](t, f.request(&f.user, "GET", "/conversations/"+initial.ConversationID, nil, 200))
+	if conv.ActiveRequestID != "" || len(conv.Messages) != 1 || conv.Messages[0].Content != req.Message {
+		t.Fatalf("conversation remained busy or lost user message: %+v", conv)
+	}
+}
+
+func TestPostgresExpiredChatCannotWriteOrRestart(t *testing.T) {
+	f := assistantE2EFixture(t)
+	ctx := t.Context()
+	req := ChatRequest{Message: "only this turn", ClientRequestID: uuid.NewString(), Background: true}
+	initial := e2eDecode[ChatResponse](t, f.request(&f.user, "POST", "/chat", req, 200))
+	job, ok, err := f.s.claimNextBackgroundChat(ctx, "late")
+	if err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	if _, err = f.s.DB.Exec("UPDATE assistant.chat_requests SET lease_until=now()-interval '1 second' WHERE id=$1", job.id); err != nil {
+		t.Fatal(err)
+	}
+	conv := Conversation{ID: initial.ConversationID, OwnerID: f.user.ID}
+	if err = f.s.finishChat(withChatLeaseOwner(ctx, "late"), f.user.ID, job.id, conv, ChatResponse{CompletionRun: CompletionRun{Answer: "late answer"}}); err != errChatLeaseLost {
+		t.Fatalf("expired worker finished chat: %v", err)
+	}
+	f.s.recoverStaleBackgroundChats(ctx)
+	replay := e2eDecode[ChatResponse](t, f.request(&f.user, "POST", "/chat", req, 200))
+	if replay.Status != "failed" || replay.Error != "assistant_request_interrupted" {
+		t.Fatalf("lost interruption result: %+v", replay)
+	}
+	if _, ok, err = f.s.claimNextBackgroundChat(ctx, "new"); err != nil || ok {
+		t.Fatalf("interrupted request queued twice: %v %v", ok, err)
+	}
+	stored := e2eDecode[Conversation](t, f.request(&f.user, "GET", "/conversations/"+conv.ID, nil, 200))
+	if len(stored.Messages) != 1 || stored.Messages[0].Content != req.Message {
+		t.Fatalf("stale response overwrote messages: %+v", stored.Messages)
 	}
 }

@@ -97,18 +97,15 @@ func AddOpenAPI(paths, schemas map[string]any) {
 			panic("unsupported assistant OpenAPI field: " + t.String())
 		}
 	}
-	for _, value := range []any{Settings{}, SearchProvider{}, SearchProviderInput{}, SearchRequestRecord{}, SearchResponse{}, WebSearchRequest{}, Provider{}, Model{}, BYOProvider{}, BYOModel{}, Balance{}, CreditEntry{}, TokenUsage{}, UsageRecord{}, BudgetUsage{}, Message{}, Conversation{}, GeneratedOverview{}, ChatRequest{}, ContextRequest{}, ContextPreview{}, MissionPlanItem{}, Mission{}, MissionTask{}, MissionPlannerRun{}, MissionDetail{}, MissionCreateRequest{}, MissionSteerRequest{}} {
+	for _, value := range []any{Settings{}, SearchProvider{}, SearchProviderInput{}, SearchRequestRecord{}, SearchResponse{}, WebSearchRequest{}, Provider{}, Model{}, BYOProvider{}, BYOModel{}, Balance{}, CreditEntry{}, TokenUsage{}, UsageRecord{}, BudgetUsage{}, Message{}, Conversation{}, GeneratedOverview{}, ChatRequest{}, ContextRequest{}, ContextPreview{}} {
 		schema(reflect.TypeOf(value))
 	}
 	props := func(name string) map[string]any {
 		return schemas["Assistant"+name].(map[string]any)["properties"].(map[string]any)
 	}
-	for _, name := range []string{"Provider", "Model", "BYOProvider", "BYOModel", "CreditEntry", "UsageRecord", "Conversation", "GeneratedOverview", "Mission", "MissionTask", "MissionPlannerRun"} {
+	for _, name := range []string{"Provider", "Model", "BYOProvider", "BYOModel", "CreditEntry", "UsageRecord", "Conversation", "GeneratedOverview"} {
 		props(name)["id"] = id()
 	}
-	props("MissionTask")["mission_id"] = id()
-	props("MissionPlannerRun")["mission_id"] = id()
-	props("MissionCreateRequest")["client_request_id"] = id()
 	for _, name := range []string{"Provider", "BYOProvider"} {
 		props(name)["protocol"] = map[string]any{"type": "string", "enum": []string{"openai_compatible", "openai_responses", "anthropic_messages", "gemini_generate_content"}, "default": "openai_compatible", "description": "Explicit upstream wire format. Chat Completions, Responses, Anthropic Messages or Gemini GenerateContent; one request only, no protocol probing or fallback."}
 	}
@@ -134,10 +131,6 @@ func AddOpenAPI(paths, schemas map[string]any) {
 	reasoningEffortProp := map[string]any{"type": "string", "enum": reasoningEffortEnum, "default": "", "description": "Optional reasoning effort override; empty string inherits the model default."}
 	props("Conversation")["reasoning_effort"] = reasoningEffortProp
 	props("ChatRequest")["reasoning_effort"] = map[string]any{"allOf": []any{reasoningEffortProp}, "nullable": true}
-	props("Mission")["reasoning_effort"] = reasoningEffortProp
-	props("Mission")["worker_reasoning_effort"] = reasoningEffortProp
-	props("MissionCreateRequest")["reasoning_effort"] = reasoningEffortProp
-	props("MissionCreateRequest")["worker_reasoning_effort"] = reasoningEffortProp
 	props("Conversation")["active_request_id"] = id()
 	props("UsageRecord")["byo_provider_id"] = id()
 	props("Model")["cached_input_price_microusd_per_million"].(map[string]any)["description"] = "Provider price per million cached input tokens in millionths of one USD. Platform credits are a separate unit."
@@ -191,8 +184,8 @@ func AddOpenAPI(paths, schemas map[string]any) {
 	}, "name", "result")
 	schemas["AssistantChatResponse"] = object(map[string]any{
 		"conversation_id": id(), "request_id": id(),
-		"status":          map[string]any{"type": "string", "enum": []string{"pending", "completed", "failed"}},
-		"answer":          str(), "usage": ref("TokenUsage"), "credits_spent": natural(), "balance": ref("Balance"),
+		"status": map[string]any{"type": "string", "enum": []string{"pending", "completed", "failed"}},
+		"answer": str(), "usage": ref("TokenUsage"), "credits_spent": natural(), "balance": ref("Balance"),
 		"usage_estimated": map[string]any{"type": "boolean", "description": "True when at least one upstream call may have run without reporting usage and settlement conservatively used its reserved token bounds. Token counts and charges then include estimates rather than only provider-reported usage; individual usage records carry status=unknown."},
 		"tool_results":    array(ref("ToolResult")), "push_receipts": array(map[string]any{"$ref": "#/components/schemas/WorkspacePushResult"}), "error": str(),
 	}, "conversation_id", "answer", "usage", "credits_spent", "balance")
@@ -202,8 +195,8 @@ func AddOpenAPI(paths, schemas map[string]any) {
 	assistantGeneratedOpenAPI(schemas)
 	requestResponse := object(map[string]any{
 		"conversation_id": id(), "request_id": id(),
-		"status":          map[string]any{"type": "string", "enum": []string{"pending", "completed", "failed"}},
-		"answer":          str(), "usage": ref("TokenUsage"), "credits_spent": natural(), "balance": ref("Balance"),
+		"status": map[string]any{"type": "string", "enum": []string{"pending", "completed", "failed"}},
+		"answer": str(), "usage": ref("TokenUsage"), "credits_spent": natural(), "balance": ref("Balance"),
 		"usage_estimated": schemas["AssistantChatResponse"].(map[string]any)["properties"].(map[string]any)["usage_estimated"],
 		"tool_results":    array(ref("ToolResult")), "push_receipts": array(map[string]any{"$ref": "#/components/schemas/WorkspacePushResult"}),
 		"item": map[string]any{"allOf": []any{ref("GeneratedOverview")}, "nullable": true}, "stale": map[string]any{"type": "boolean"},
@@ -218,7 +211,7 @@ func AddOpenAPI(paths, schemas map[string]any) {
 	}, "id", "owner_id", "status", "created_at", "updated_at")
 	schemas["AssistantChatRequestRecord"].(map[string]any)["description"] = "Sealed request ID and execution state. List responses omit the potentially large response field; the detail endpoint returns recorded results. Records are not deleted when a conversation is removed."
 	schemas["AssistantRequestCancel"] = object(map[string]any{"note": map[string]any{"type": "string", "maxLength": 1000}})
-	for _, name := range []string{"Model", "Provider", "BYOProvider", "BYOModel", "UsageRecord", "Conversation", "Balance", "CreditEntry", "BudgetUsage", "GeneratedOverview", "ChatRequestRecord", "Mission"} {
+	for _, name := range []string{"Model", "Provider", "BYOProvider", "BYOModel", "UsageRecord", "Conversation", "Balance", "CreditEntry", "BudgetUsage", "GeneratedOverview", "ChatRequestRecord"} {
 		schemas["Assistant"+name+"Page"] = object(map[string]any{"items": array(ref(name)), "total": natural(), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 200}, "offset": natural()}, "items", "total", "limit", "offset")
 	}
 	pageParams := []any{
@@ -307,17 +300,6 @@ func AddOpenAPI(paths, schemas map[string]any) {
 	add("/assistant/requests/{id}", "get", "Inspect the caller's sealed request and live or final progress", "", "ChatRequestRecord", "self", false)
 	add("/assistant/chat", "post", "Ask the catalog assistant and execute requested edits as the current user", "ChatRequest", "ChatResponse", "self", false)
 	add("/assistant/context", "post", "Preview the caller's next chat context without saving or invoking a model", "ContextRequest", "ContextPreview", "self", false)
-	selfMissions := add("/assistant/missions", "get", "List the caller's autonomous Planner-Worker missions", "", "MissionPage", "self", true)
-	selfMissions["parameters"] = append(selfMissions["parameters"].([]any), map[string]any{"name": "status", "in": "query", "schema": map[string]any{"type": "string", "enum": []string{"running", "paused", "completed", "stopped", "failed"}}})
-	add("/assistant/missions", "post", "Create and start an autonomous Planner-Worker mission with explicit scope and budget", "MissionCreateRequest", "MissionDetail", "self", false)
-	add("/assistant/missions/{id}", "get", "Read mission status, persistent plan, Frontier tasks and Planner rounds", "", "MissionDetail", "self", false)
-	add("/assistant/missions/{id}", "delete", "Delete a non-running mission and its exploration trace", "", "", "self", false)
-	add("/assistant/missions/{id}/tasks/{task_id}", "get", "Read one Worker task with its full tool execution trace", "", "MissionTask", "self", false)
-	add("/assistant/missions/{id}/planner-runs/{run_id}", "get", "Read one Planner round with its full tool trace", "", "MissionPlannerRun", "self", false)
-	add("/assistant/missions/{id}/steer", "post", "Append user steering instructions or adjust mission budget", "MissionSteerRequest", "Mission", "self", false)
-	add("/assistant/missions/{id}/pause", "post", "Pause scheduling further steps for a running mission", "", "Mission", "self", false)
-	add("/assistant/missions/{id}/resume", "post", "Resume a paused or interrupted mission", "", "Mission", "self", false)
-	add("/assistant/missions/{id}/stop", "post", "Stop a mission immediately and skip remaining queued tasks", "", "Mission", "self", false)
 	getGenerated := add("/assistant/generated/{entity_id}", "get", "Read the cached generated overview of public catalog facts", "", "GeneratedResponse", "public", false)
 	getGenerated["description"] = "Reads only content based on public catalog facts. A first-party caller's private BYO cache is preferred; other callers can only read shared platform-generated content. A read never invokes an LLM or spends credits. A changed context returns item=null and stale=true."
 	getGenerated["parameters"] = append(getGenerated["parameters"].([]any), map[string]any{"name": "locale", "in": "query", "schema": map[string]any{"type": "string", "enum": []string{"zh-CN", "zh-TW", "en-US", "ja-JP"}, "default": "zh-CN"}})
@@ -369,14 +351,7 @@ func AddOpenAPI(paths, schemas map[string]any) {
 	add("/assistant/admin/requests/{id}", "get", "Inspect a sealed request and its persisted response or partial progress", "", "ChatRequestRecord", "admin", false)
 	cancel := add("/assistant/admin/requests/{id}/cancel", "post", "Seal an abandoned pending request as failed while retaining recorded results", "RequestCancel", "ChatRequestRecord", "admin", false)
 	cancel["description"] = "Requires a signed-in first-party account with assistant.manage. Only pending requests created more than ten minutes ago can be cancelled; other requests return 409. Existing usage, result data and the idempotency ID are retained. This does not undo completed catalog edits, resend an upstream call or grant a new retry."
-	adminMissions := add("/assistant/admin/missions", "get", "List autonomous missions across users and curator", "", "MissionPage", "admin", true)
-	filterUser(adminMissions)
-	adminMissions["parameters"] = append(adminMissions["parameters"].([]any),
-		map[string]any{"name": "scope", "in": "query", "schema": map[string]any{"type": "string", "enum": []string{"user", "curator"}}},
-		map[string]any{"name": "status", "in": "query", "schema": map[string]any{"type": "string", "enum": []string{"running", "paused", "completed", "stopped", "failed"}}},
-	)
-	add("/assistant/admin/missions/{id}", "get", "Inspect any autonomous mission for administration", "", "MissionDetail", "admin", false)
-	add("/assistant/admin/missions/{id}/stop", "post", "Stop an active mission for administration", "", "Mission", "admin", false)
+
 }
 
 // assistantGeneratedOpenAPI keeps generated rich content explicit: the renderer

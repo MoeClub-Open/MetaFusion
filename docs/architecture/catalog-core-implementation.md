@@ -20,11 +20,13 @@
 
 ## AI 助手与计费边界
 
-`backend/internal/assistant` 与目录共用同一镜像及 `mf_catalog` 数据库身份，由 `CATALOG_RUNTIME_ROLE=all|api|worker` 切分运行时职责：主编排中 `backend`（`api`）承载 HTTP 接口、同步对话（`background=false`）与状态查询，`agent-worker`（`worker`）独立承载后台对话（`background=true`）、用户长任务（Mission）、自动维护（Curator）、OpenSearch outbox 索引、存储生命周期投递与过期清理。Provider 保存接口地址、协议、加密密钥与供应方预算；Model 独立关联 Provider，保存上游模型名、输入/缓存输入/输出价格、积分费率及上下文限制。平台金额以整数 `microusd` 保存，1 USD = 1,000,000 microusd；每百万 token 单价与用户积分是不同账本。调用预留额度后按上游用量结算，无法确认消耗时按上界保守记为 unknown/usage_estimated；记录保留价格快照、token、金额和失败状态，防止修改当前价格后重算历史账单。
+`backend/internal/assistant` 与目录共用同一镜像及 `mf_catalog` 数据库身份，由 `CATALOG_RUNTIME_ROLE=all|api|worker` 切分运行时职责：主编排中 `backend`（`api`）承载 HTTP 接口、同步对话（`background=false`）与状态查询，`agent-worker`（`worker`）独立承载后台对话（`background=true`）、自动维护（Curator）、OpenSearch outbox 索引、存储生命周期投递与过期清理。Provider 保存接口地址、协议、加密密钥与供应方预算；Model 独立关联 Provider，保存上游模型名、输入/缓存输入/输出价格、积分费率及上下文限制。平台金额以整数 `microusd` 保存，1 USD = 1,000,000 microusd；每百万 token 单价与用户积分是不同账本。调用预留额度后按上游用量结算，无法确认消耗时按上界保守记为 unknown/usage_estimated；记录保留价格快照、token、金额和失败状态，防止修改当前价格后重算历史账单。
 
 Model 的 `max_tokens_parameter` 明确选择上游输出上限字段 `max_tokens` 或 `max_completion_tokens`。用户自备 API 分为 `assistant.byo_providers`（接口地址、协议与加密密钥）与 `assistant.byo_models`（所属自备服务商、上游模型名、上下文窗口、最大输出与参数名）；聊天、介绍生成和自动维护的 `model_id` 均可指向平台模型或本人启用的自备模型，不依赖平台预先登记同名模型。`POST /api/assistant/chat` 在 `background=true` 时经迁移 044 将执行快照封存至 `assistant.chat_requests.execution_payload` 并发送 `metafusion_agent_wake` 立即返回 `status=pending`；`agent-worker` 以 `FOR UPDATE SKIP LOCKED` 认领（45 秒租约、12 秒续租，每轮模型与写工具执行前复核租约归属并经 `Creds.Lookup` fail-closed 复核封禁与 `TokenVersion`），checkpoint 与落定均在事务内先锁定 `assistant.chat_requests` 校验 `pending` 与租约持有者后再更新会话，落定或取消后清空 `execution_payload` 并广播取消信号。租约过期恢复时，对无结果的工具调用补入 `assistant_interrupted_tool_result_unknown`，禁止自动重放写操作。`agent-worker` 每分钟回收超过 10 分钟的孤儿预留，已调用但消耗未知的请求按预留上界保守计费。
 
 注册赠分在用户首次使用助手账户时唯一记账；实际合入的目录编辑提交按合入时间和奖励生效时间唯一奖励，副本保存、未合入提交及重基操作不计采纳。`byo_providers` 与 `byo_models` 仅由所属用户使用，调用记录保存 `byo_provider_id` 与模型快照并计 token，不扣平台积分；赞助支付未实现，管理员可通过有唯一操作 ID 的积分调整记账。平台与自备服务商密钥均使用 `AI_ENCRYPTION_KEY` 加密，API 仅返回存在标记及掩码提示。未配置加密密钥时保留配置和记录读取，禁止密钥写入与模型调用。
+
+用户仅通过对话发起操作。后台对话仅执行当前消息，达到轮次或时间上限后等待用户继续。旧 Mission 执行器、路由与工具已移除，原有三张任务表仅保留历史数据，不再调度，也不转换成维护任务。升级时同步替换 API 和全部 worker，避免旧实例继续执行。
 
 问答工具读取现有目录投影，编辑统一保存至服务器副本，再 commit、push 或发起 PR，不引入另一套实体写入器；用户不必为每次工具调用再次授权，已有写权限与免审资格仍由目录校验。来源及查证记录不作为操作门槛。AI 生成介绍作为派生内容缓存，不覆盖条目正文或结构事实；图表、表格与时间线只表达可追溯数据。缓存读取必须重新核对当前公开事实快照及依赖，事实变化后重新生成需要额度。公开百科接入统一走只读来源 API，保留原文、页面来源、内容哈希及署名和许可信息。
 
@@ -32,9 +34,9 @@ Model 的 `max_tokens_parameter` 明确选择上游输出上限字段 `max_token
 
 `backend/internal/curator` 复用助手运行器和目录副本协议。迁移 041 在既有 settings/findings/runs 上增加执行配置、审核 PR 输入、父子运行关系和消息，不复制第二套任务队列、目录事实或模型账本。原候选、回执、运行和暂停状态均保留；旧运行没有父节点，不虚构主 Agent 历史。读取需要 `assistant.manage`，变更还需要 `catalog.review.manage`。
 
-PostgreSQL advisory 锁 740211 保证只有一个定时调度器；API 进程通过查询 `pg_locks`（`objid=740211`）汇报跨进程持锁状态，并通过持久化 `curator.settings.sweep_requested_at` 与 `metafusion_agent_wake` 触发立即扫描或中断。持锁连接每5秒探活，丢失连接即取消运行；每次模型调用、委派及工具执行前重读启停和范围配置。定时器先用数据库查询发现待审核 PR，再按游标轮转已有质量检测器。没有到期待办时不创建主 Agent 运行、不调用模型；空扫描不保留重复运行行。启用范围内积压达到200条后暂停新质量扫描。`interval_seconds` 是两轮检查间隔，`max_runs_per_hour` 限制子任务执行数，`execution.max_children` 限制单个主 Agent 的子 Agent 数。
+PostgreSQL advisory 锁 740211 保证只有一个定时调度器；API 进程通过查询 `pg_locks`（`objid=740211`）汇报跨进程持锁状态，并通过持久化 `curator.settings.sweep_requested_at` 与 `metafusion_agent_wake` 触发立即扫描或中断。持锁连接每5秒探活，丢失连接即取消运行；每次模型调用、委派及工具执行前重读启停和范围配置。定时器先用数据库查询发现待审核 PR，再按游标轮转已有质量检测器。没有到期待办时不创建主 Agent 运行、不调用模型；空扫描不保留重复运行行。启用范围内积压达到200条后暂停新质量扫描。`interval_seconds` 是两轮检查间隔，`max_runs_per_hour` 限制子任务执行数，`execution.max_children` 限制每批次的子 Agent 数。
 
-存在待办时调用主 Agent，主 Agent 通过受控 `curator_delegate` 工具按任务类型创建独立上下文的子 Agent，并接收结果继续分工。内置 review（冻结 PR 审核）、research（查证与资料补全）、repair（机械修复）三类。工具只能委派本轮列出的任务，服务器校验类型、范围、小时额度与子 Agent 数；重复委派同一父运行和任务时回放原子运行结果。管理员也可通过 `/api/curator/tasks` 布置任务，任务 UUID 封存原输入。无实体的任务先查询定位对象，仍不得批量灌入未经阅读的数据。
+按到期队列顺序分批处理自动发现和手动指令。自动扫描和冻结 PR 由调度器直接按角色派发，父运行保留 `kind=manager` 和 `detail.automatic=true` 用于汇总，不额外调用主模型。管理员布置的指令由主 Agent 通过受控 `curator_delegate` 工具按任务类型创建独立上下文的子 Agent，并接收结果继续分工。内置 review（冻结 PR 审核）、research（查证与资料补全）、repair（机械修复）三类。工具只能委派本轮列出的任务，服务器校验类型、范围、小时额度与子 Agent 数；重复委派同一父运行和任务时回放原子运行结果。管理员也可通过 `/api/curator/tasks` 布置任务，任务 UUID 封存原输入。无实体的任务先查询定位对象，仍不得批量灌入未经阅读的数据。
 
 任务按到期时间和优先级认领。运行结束与候选状态同事务提交，messages、工具结果和用量在模型轮次及工具执行时持久保存。副本写入前另外保存稳定 ID 与原始参数，写入后保存回执。重启获得独占锁后，将未完成运行明确记为中断并重新排队未完成任务；完成任务不重派。再次执行前读取原副本、提交和 PR 恢复结果，已推送的提交不重复创建。旧消息保留于对应尝试，新尝试使用新的模型请求 ID。关闭或暂停阻止后续调用和写入，已发出的请求照常结算。
 
@@ -42,7 +44,7 @@ PostgreSQL advisory 锁 740211 保证只有一个定时调度器；API 进程通
 
 资料补全与修复沿用 checkout → stage → commit → push。仅 tags 精确去重与 pictures 完全重复对象去重可在 `auto_merge_low_risk` 开启时经机械差异检查自动合入，曲序、名称和其他修复保留 PR。审核子 Agent 只提供只读工具；每个 PR 冻结 head/version 单独排队，排除服务身份自己提交的 PR。默认只记录审核建议。仅显式开启 `execution.auto_merge_reviews`、模型实际读取冻结差异且给出高置信 approve 时，服务器才按原 head/version 与当前权限原子合入；模型不能提供或替换合入参数。
 
-月硬额度在账户行锁内合计同一服务账号的 `curator:` 模型已花费、未结算预留，以及搜索已花费、预留和未知结果；赠分与人工充值不放宽额度。失败退避重试，预算不足不计故障熔断。每轮最多执行8个工具，未执行的工具逐项返回限制结果，等待后续轮次。
+模型与付费搜索预留时，在账户行锁内重新读取当前启停状态和月度上限，再合计同一服务账号的 `curator:` 模型已花费、未结算预留，以及搜索已花费、预留和未知结果；赠分与人工充值不放宽额度。失败退避重试，预算不足不计故障熔断。每轮最多执行8个工具，未执行的工具逐项返回限制结果，等待后续轮次。
 
 ### 网页搜索
 

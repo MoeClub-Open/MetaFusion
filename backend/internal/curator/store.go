@@ -47,21 +47,7 @@ type Service struct {
 }
 
 func New(cat *catalog.Store, asst *assistant.Store) *Service {
-	svc := &Service{Catalog: cat, Assistant: asst, wake: make(chan struct{}, 1)}
-	if asst != nil && cat != nil {
-		eng := asst.EnsureMissionEngine(cat)
-		eng.CuratorMonthlyLimit = func(ctx context.Context) (int64, error) {
-			st, err := svc.Settings(ctx)
-			if err != nil {
-				return 0, err
-			}
-			if err := svc.ensureAllowance(ctx, st); err != nil {
-				return 0, err
-			}
-			return st.MonthlyCreditAllowance, nil
-		}
-	}
-	return svc
+	return &Service{Catalog: cat, Assistant: asst, wake: make(chan struct{}, 1)}
 }
 
 func (s *Service) Wait() {
@@ -331,41 +317,24 @@ func (s *Service) UpsertFindings(ctx context.Context, candidates []candidate) (i
 	return n, tx.Commit()
 }
 
-// ClaimFinding atomically claims one due finding and marks stale running rows
-// as failed so a crashed process cannot strand the queue.
-func (s *Service) ClaimFinding(ctx context.Context, settings Settings) (Finding, error) {
-	if _, err := s.Catalog.DB.ExecContext(ctx, `WITH interrupted AS (
-		UPDATE curator.findings SET status='failed',next_attempt_at=now()+interval '5 minutes',last_error='run_interrupted',updated_at=now()
-		WHERE status='running' AND updated_at < now()-interval '5 minutes' RETURNING last_run_id
-	) UPDATE curator.runs SET status='failed',error='run_interrupted',finished_at=now()
-		WHERE id IN (SELECT last_run_id FROM interrupted) AND status='running'`); err != nil {
-		return Finding{}, err
-	}
-	if _, err := s.Catalog.DB.ExecContext(ctx, `UPDATE curator.findings f SET status='resolved',resolved_at=now(),updated_at=now()
-		FROM catalog.entities e WHERE e.id=f.entity_id AND e.state<>'active' AND f.status IN ('open','failed')`); err != nil {
-		return Finding{}, err
-	}
-	var id string
-	err := s.Catalog.DB.QueryRowContext(ctx, `WITH next AS (
-			SELECT f.id FROM curator.findings f
-			JOIN catalog.entities e ON e.id=f.entity_id AND e.state='active'
-			WHERE f.status IN ('open','failed') AND f.next_attempt_at<=now() AND f.code=ANY($1::text[])
-			ORDER BY f.priority,f.next_attempt_at,f.created_at,f.id
-			FOR UPDATE OF f SKIP LOCKED LIMIT 1
-		)
-		UPDATE curator.findings f SET status='running',attempts=f.attempts+1,updated_at=now()
-		FROM next WHERE f.id=next.id
-		RETURNING f.id::text`, pq.Array(s.enabledCodes(settings))).Scan(&id)
-	if err != nil {
-		return Finding{}, err
-	}
-	return s.GetFinding(ctx, id)
+// No run was started. Return the claim even if the request was canceled.
+func (s *Service) abortClaim(ctx context.Context, f Finding, cause error) error {
+	cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer stop()
+	return errors.Join(cause, s.releaseFinding(cleanup, f))
 }
 
-func (s *Service) releaseFinding(ctx context.Context, id string) error {
-	_, err := s.Catalog.DB.ExecContext(ctx, `UPDATE curator.findings SET status='open',attempts=GREATEST(attempts-1,0),updated_at=now()
-		WHERE id=$1 AND status='running'`, id)
-	return err
+// A delayed release from the previous scheduler cannot undo a newer claim.
+func (s *Service) releaseFinding(ctx context.Context, f Finding) error {
+	res, err := s.Catalog.DB.ExecContext(ctx, `UPDATE curator.findings SET status='open',attempts=GREATEST(attempts-1,0),updated_at=now()
+		WHERE id=$1 AND status='running' AND last_run_id IS NOT DISTINCT FROM $2::uuid AND attempts=$3`, f.ID, nullableID(f.LastRunID), f.Attempts)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return ErrConflict
+	}
+	return nil
 }
 
 func (s *Service) GetFinding(ctx context.Context, id string) (Finding, error) {
@@ -466,27 +435,23 @@ func (s *Service) createRun(ctx context.Context, kind, trigger string, finding *
 	if finding != nil {
 		findingID, entityID = finding.ID, nullableID(finding.EntityID)
 	}
-	var r Run
-	var mid string
-	var messages []byte
 	tx, err := s.Catalog.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return r, err
+		return Run{}, err
 	}
 	defer tx.Rollback()
-	err = tx.QueryRowContext(ctx, `INSERT INTO curator.runs(id,finding_id,entity_id,kind,trigger_kind,status,detail,parent_run_id,role)
-		VALUES($1,$2,$3,$4,$5,'running',$6,$7,$8) RETURNING `+runColumns, uuid.NewString(), findingID, entityID, kind, trigger, defaultJSON(detail, "{}"), nullableID(parent), role).Scan(
-		&r.ID, &r.FindingID, &r.EntityID, &r.Kind, &r.Trigger, &r.Status, &mid, &r.Decision, &r.Reason,
-		&r.Sources, &r.ToolTrace, &r.Detail, &r.WorkspaceID, &r.PullRequestID, &r.Merged, &r.AutoMerged,
-		&r.Error, &r.InputTokens, &r.OutputTokens, &r.Credits, &r.StartedAt, &r.FinishedAt, &r.CreatedAt, &r.ParentRunID, &r.Role, &messages)
-	r.ModelID = mid
-	_ = json.Unmarshal(messages, &r.Messages)
+	r, err := scanRun(tx.QueryRowContext(ctx, `INSERT INTO curator.runs(id,finding_id,entity_id,kind,trigger_kind,status,detail,parent_run_id,role)
+		VALUES($1,$2,$3,$4,$5,'running',$6,$7,$8) RETURNING `+runColumns, uuid.NewString(), findingID, entityID, kind, trigger, defaultJSON(detail, "{}"), nullableID(parent), role))
 	if err != nil {
 		return r, err
 	}
 	if finding != nil {
-		if _, err = tx.ExecContext(ctx, `UPDATE curator.findings SET last_run_id=$2,updated_at=now() WHERE id=$1 AND status='running'`, finding.ID, r.ID); err != nil {
-			return r, err
+		res, e := tx.ExecContext(ctx, `UPDATE curator.findings SET last_run_id=$2,updated_at=now() WHERE id=$1 AND status='running' AND last_run_id IS NOT DISTINCT FROM $3::uuid AND attempts=$4`, finding.ID, r.ID, nullableID(finding.LastRunID), finding.Attempts)
+		if e != nil {
+			return r, e
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			return r, ErrConflict
 		}
 	}
 	return r, tx.Commit()
@@ -533,26 +498,25 @@ func (s *Service) Runs(ctx context.Context, filter RunFilter, limit, offset int)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var r Run
-		var mid string
-		var messages []byte
-		if err := rows.Scan(&r.ID, &r.FindingID, &r.EntityID, &r.Kind, &r.Trigger, &r.Status, &mid, &r.Decision, &r.Reason,
-			&r.Sources, &r.ToolTrace, &r.Detail, &r.WorkspaceID, &r.PullRequestID, &r.Merged, &r.AutoMerged,
-			&r.Error, &r.InputTokens, &r.OutputTokens, &r.Credits, &r.StartedAt, &r.FinishedAt, &r.CreatedAt, &r.ParentRunID, &r.Role, &messages); err != nil {
+		r, err := scanRun(rows)
+		if err != nil {
 			return p, err
 		}
-		r.ModelID = mid
-		_ = json.Unmarshal(messages, &r.Messages)
 		p.Items = append(p.Items, r)
 	}
 	return p, rows.Err()
 }
 
 func (s *Service) GetRun(ctx context.Context, id string) (Run, error) {
+	return scanRun(s.Catalog.DB.QueryRowContext(ctx, `SELECT `+runColumns+` FROM curator.runs WHERE id=$1`, id))
+}
+
+// Lists, child runs and single-run reads share the same column order.
+func scanRun(row interface{ Scan(...any) error }) (Run, error) {
 	var r Run
 	var mid string
 	var messages []byte
-	err := s.Catalog.DB.QueryRowContext(ctx, `SELECT `+runColumns+` FROM curator.runs WHERE id=$1`, id).Scan(
+	err := row.Scan(
 		&r.ID, &r.FindingID, &r.EntityID, &r.Kind, &r.Trigger, &r.Status, &mid, &r.Decision, &r.Reason,
 		&r.Sources, &r.ToolTrace, &r.Detail, &r.WorkspaceID, &r.PullRequestID, &r.Merged, &r.AutoMerged,
 		&r.Error, &r.InputTokens, &r.OutputTokens, &r.Credits, &r.StartedAt, &r.FinishedAt, &r.CreatedAt, &r.ParentRunID, &r.Role, &messages)

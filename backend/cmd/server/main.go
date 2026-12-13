@@ -197,8 +197,6 @@ func main() {
 	}
 	aiStore := assistant.NewStore(s.DB, aiKey)
 	aiStore.DSN = dsn
-	aiStore.SetLocalExecution(false)
-	missionEngine := aiStore.EnsureMissionEngine(s)
 	curatorService := curator.New(s, aiStore)
 	if runWorker {
 		go func() {
@@ -219,14 +217,13 @@ func main() {
 			}
 		}()
 		go aiStore.RunBackgroundChats(ctx, s)
-		go missionEngine.Run(ctx)
 		go curatorService.Run(ctx)
 	}
 	if runAPI {
 		catalog.RegisterOpenAPIModule("assistant", assistant.AddOpenAPI)
 		catalog.RegisterOpenAPIModule("curator", curator.AddOpenAPI)
 		catalogHTTP.Register(r)
-		catalogHTTP.RegisterModule(r, assistant.HTTP{Store: aiStore, Catalog: s, Missions: missionEngine}.Register)
+		catalogHTTP.RegisterModule(r, assistant.HTTP{Store: aiStore, Catalog: s}.Register)
 		catalogHTTP.RegisterModule(r, curator.HTTP{Service: curatorService}.Register)
 		capabilities.New(os.Getenv).Register(r)
 	}

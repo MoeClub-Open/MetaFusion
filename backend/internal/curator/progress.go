@@ -69,9 +69,12 @@ func (s *Service) saveProgress(ctx context.Context, finding Finding, run *Run, p
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
 		return ErrConflict
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE curator.runs SET detail=$2,tool_trace=$3,workspace_id=$4,pull_request_id=$5 WHERE id=$1 AND status='running'`,
+	if res, err = tx.ExecContext(ctx, `UPDATE curator.runs SET detail=$2,tool_trace=$3,workspace_id=$4,pull_request_id=$5 WHERE id=$1 AND status='running'`,
 		run.ID, string(detail), string(trace), nullableID(p.WorkspaceID), nullableID(p.PullRequestID)); err != nil {
 		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return ErrConflict
 	}
 	if err = tx.Commit(); err != nil {
 		return err

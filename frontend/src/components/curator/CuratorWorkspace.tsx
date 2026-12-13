@@ -4,9 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Bot, GitBranch, Loader2, Send } from "lucide-react";
 import MarkdownRenderer from "@/components/MarkdownRenderer";
-import { MissionWorkspacePanel } from "@/components/assistant/MissionWorkspacePanel";
 import { useI18n } from "@/i18n/I18nProvider";
-import type { AssistantBYOModel, AssistantBYOProvider, AssistantModel, AssistantReasoningEffort, SearchProvider } from "@/lib/assistantApi";
 import { curatorRequest, type CuratorFinding, type CuratorPage, type CuratorRun } from "@/lib/curatorApi";
 
 const button = "rounded-control border border-line px-2 py-1.5 text-xs hover:bg-surfaceHover disabled:opacity-40";
@@ -22,31 +20,14 @@ export function CuratorWorkspace({
   mayWrite,
   enabled,
   paused,
-  models = [],
-  byoProviders = [],
-  byoModels = [],
-  searchProviders = [],
-  defaultModelID = "",
-  defaultWorkerModelID = "",
-  defaultReasoningEffort = "",
-  defaultWorkerReasoningEffort = "",
   onQueued,
 }: {
   mayWrite: boolean;
   enabled: boolean;
   paused: boolean;
-  models?: AssistantModel[];
-  byoProviders?: AssistantBYOProvider[];
-  byoModels?: AssistantBYOModel[];
-  searchProviders?: SearchProvider[];
-  defaultModelID?: string;
-  defaultWorkerModelID?: string;
-  defaultReasoningEffort?: AssistantReasoningEffort;
-  defaultWorkerReasoningEffort?: AssistantReasoningEffort;
   onQueued: () => Promise<void>;
 }) {
   const { t, locale } = useI18n();
-  const [mode, setMode] = useState<"missions" | "sessions">("missions");
   const [page, setPage] = useState<CuratorPage<CuratorRun> | null>(null);
   const [offset, setOffset] = useState(0);
   const [managerID, setManagerID] = useState("");
@@ -60,10 +41,6 @@ export function CuratorWorkspace({
   const [loading, setLoading] = useState(true);
   const endRef = useRef<HTMLDivElement>(null);
   const pending = useRef<{ message: string; id: string } | null>(null);
-  const handleMissionChanged = useCallback(() => {
-    void onQueued();
-  }, [onQueued]);
-
   const load = useCallback(async () => {
     const next = await curatorRequest<CuratorPage<CuratorRun>>(`/runs?kind=manager&limit=25&offset=${offset}`);
     setPage(next); setManagerID(id => id || next.items[0]?.id || "");
@@ -100,18 +77,12 @@ export function CuratorWorkspace({
     } catch (cause) { setError(cause instanceof Error ? cause.message : t("curator.error")); }
     finally { setBusy(false); }
   };
-  const run = children.find(child => child.id === selectedID) || manager;
+  // Automated batches have no manager transcript. Show the first actual task.
+  const automatic = manager?.detail?.automatic === true;
+  const run = children.find(child => child.id === selectedID) || (automatic ? children[0] : undefined) || manager;
   useEffect(() => { endRef.current?.scrollIntoView({ block: "nearest" }); }, [run?.id, run?.messages?.length]);
   const totalCredits = manager ? manager.credits + children.reduce((sum, child) => sum + child.credits, 0) : 0;
-  return <div className="space-y-2.5">
-    <div className="flex items-center gap-1.5">
-      <button type="button" onClick={() => setMode("missions")} className={`rounded-control px-3 py-1.5 text-xs font-medium ${mode === "missions" ? "bg-primary/10 text-primary" : "text-text-muted hover:bg-surfaceSubtle"}`}>{t("curator.mode.missions")}</button>
-      <button type="button" onClick={() => setMode("sessions")} className={`rounded-control px-3 py-1.5 text-xs font-medium ${mode === "sessions" ? "bg-primary/10 text-primary" : "text-text-muted hover:bg-surfaceSubtle"}`}>{t("curator.mode.sessions")}</button>
-    </div>
-    {mode === "missions" ? (
-      <MissionWorkspacePanel scope="curator" request={curatorRequest} mayWrite={mayWrite} models={models} byoProviders={byoProviders} byoModels={byoModels} searchProviders={searchProviders} defaultModelID={defaultModelID} defaultWorkerModelID={defaultWorkerModelID} defaultReasoningEffort={defaultReasoningEffort} defaultWorkerReasoningEffort={defaultWorkerReasoningEffort} defaultBudget={120} onChanged={handleMissionChanged} />
-    ) : (
-    <div className="overflow-hidden rounded-control border border-line bg-surface">
+  return <div className="overflow-hidden rounded-control border border-line bg-surface">
       {error && <p role="alert" className="border-b border-line px-3 py-2 text-xs text-danger">{error}</p>}
       <div className="grid h-[min(680px,calc(100dvh-260px))] min-h-[420px] grid-rows-[auto_minmax(0,1fr)] lg:h-[min(760px,calc(100dvh-210px))] lg:min-h-[580px] lg:grid-cols-[240px_minmax(0,1fr)] lg:grid-rows-1">
       <aside className="border-b border-line bg-surfaceSubtle lg:border-b-0 lg:border-r">
@@ -119,7 +90,7 @@ export function CuratorWorkspace({
         <div className="flex max-h-24 overflow-auto lg:block lg:max-h-[660px]">
           {page?.items.map(item => <button key={item.id} type="button" onClick={() => { setManagerID(item.id); setSelectedID(""); }} className={`block min-w-48 shrink-0 border-b border-line px-3 py-2 text-left text-xs lg:w-full ${item.id === managerID ? "bg-primary/10 text-primary" : "text-text-body hover:bg-surfaceHover"}`}>
             <span className="flex items-center gap-1.5"><Bot className="size-3.5" />{new Date(item.started_at).toLocaleString(locale)}</span>
-            <span className="mt-1 block truncate text-[11px] text-text-muted">{item.reason || t(`curator.runStatus.${item.status}`)}</span>
+            <span className="mt-1 block truncate text-[11px] text-text-muted">{item.reason || (item.detail?.automatic === true && t("curator.autoBatch")) || t(`curator.runStatus.${item.status}`)}</span>
           </button>)}
         </div>
         {page && page.total > 25 && <div className="flex justify-between p-2"><button type="button" className={button} disabled={!offset} onClick={() => { setOffset(Math.max(0, offset - 25)); setManagerID(""); }}>{t("pagination.prev")}</button><button type="button" className={button} disabled={offset + 25 >= page.total} onClick={() => { setOffset(offset + 25); setManagerID(""); }}>{t("pagination.next")}</button></div>}
@@ -127,8 +98,8 @@ export function CuratorWorkspace({
       <div className="flex min-h-0 min-w-0 flex-col">
         <header className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2 text-xs">
           <span className={`mr-auto ${paused ? "text-warn" : enabled ? "text-success" : "text-text-muted"}`}>{t(paused ? "curator.status.paused" : enabled ? page?.items.some(item => item.status === "running") ? "curator.runStatus.running" : "curator.waiting" : "curator.status.disabled")}</span>
-          {manager && <><span className="text-text-muted">{t("curator.totalCredits", { credits: totalCredits })}</span><button type="button" className={`${button} ${run?.id === manager.id ? "text-primary" : ""}`} onClick={() => setSelectedID("")}>{t("curator.role.manager")}</button></>}
-          {children.map(child => <button key={child.id} type="button" onClick={() => setSelectedID(child.id)} className={`${button} inline-flex items-center gap-1 ${selectedID === child.id ? "text-primary" : "text-text-muted"}`}><GitBranch className="size-3" />{t(`curator.role.${child.role}`)} · {t(`curator.runStatus.${child.status}`)}</button>)}
+          {manager && <><span className="text-text-muted">{t("curator.totalCredits", { credits: totalCredits })}</span>{!automatic && <button type="button" className={`${button} ${run?.id === manager.id ? "text-primary" : ""}`} onClick={() => setSelectedID("")}>{t("curator.role.manager")}</button>}</>}
+          {children.map(child => <button key={child.id} type="button" onClick={() => setSelectedID(child.id)} className={`${button} inline-flex items-center gap-1 ${run?.id === child.id ? "text-primary" : "text-text-muted"}`}><GitBranch className="size-3" />{t(`curator.role.${child.role}`)} · {t(`curator.runStatus.${child.status}`)}</button>)}
         </header>
         <div className="min-h-0 flex-1 space-y-3 overflow-auto px-4 py-3">
           {loading && <Loader2 className="size-4 animate-spin text-text-muted" />}
@@ -150,7 +121,5 @@ export function CuratorWorkspace({
         </form>}
       </div>
       </div>
-    </div>
-    )}
   </div>;
 }
