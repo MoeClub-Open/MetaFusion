@@ -20,13 +20,16 @@ import { localizeCatalogError } from "@/lib/catalogErrors";
 import { HomeCustomizeModal } from "@/components/home/HomeCustomizeModal";
 import {
   EMPTY_PREFERENCES,
+  iconFor,
   normalizePreferences,
+  shelfCoverRatio,
   shelfExploreParam,
+  shelfPreview,
   shelfTitle,
   type HomePreferences,
   type ShelfLike,
 } from "@/lib/homeSections";
-import { ArrowRight, Sparkles, Sliders } from "lucide-react";
+import { ArrowRight, ChevronDown, Sparkles, Sliders } from "lucide-react";
 
 /** 首页分区条目：图片结构复用 lib/cover 的 CoverBearing（首张即封面只在那一处定义）。 */
 type EntityItem = CoverBearing & {
@@ -152,11 +155,41 @@ export default function HomePage() {
     }
   }, [authLoading, user, loadFeed]);
 
-  // 空分区不展示：推荐位不该出现"0 部作品"这类噪音。
+  // 在选取预览和生成导航之前应用用户偏好，避免留下空分区或让隐藏条目占据预览位。
   const visibleSections = useMemo(
-    () => sections.filter((s) => (Array.isArray(s.items) ? s.items : []).length > 0),
-    [sections],
+    () => sections.flatMap((section) => {
+      if (!Array.isArray(section.items)) return [];
+      const items = adultMode === "hide" ? section.items.filter((item) => !isAdultEntity(item)) : section.items;
+      return items.length ? [{ ...section, items }] : [];
+    }),
+    [sections, adultMode],
   );
+
+  // 同一容器只测量一次，所有分区和加载占位共用列数，小屏至少保留两列。
+  const feedRef = useRef<HTMLDivElement>(null);
+  const [measuredColumns, setMeasuredColumns] = useState<number | null>(null);
+  const columns = measuredColumns ?? 3;
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry.contentRect.width;
+      setMeasuredColumns(width < 310 ? 2 : Math.min(6, Math.max(3, Math.floor(width / 160))));
+    });
+    observer.observe(feedRef.current!);
+    return () => observer.disconnect();
+  }, []);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+
+  // 直接打开带分区锚点的地址时，浏览器首次定位早于异步列表挂载。只补一次，
+  // 不让后台刷新、窗口变化或用户已经开始的滚动被拉回原处。
+  const initialJumpHandled = useRef(false);
+  useEffect(() => {
+    if (initialJumpHandled.current || !measuredColumns || !visibleSections.length) return;
+    initialJumpHandled.current = true;
+    const id = window.location.hash.slice(1);
+    if (id.startsWith("shelf-") && window.scrollY === 0) {
+      document.getElementById(id)?.scrollIntoView({ behavior: "instant" });
+    }
+  }, [measuredColumns, visibleSections]);
 
   const openCustomize = async () => {
     setSaveError("");
@@ -224,24 +257,37 @@ export default function HomePage() {
 
       <Navbar />
 
-      {/* 分区维持紧凑节奏，标题与列表之间仍保留清晰层级。 */}
-      <PageShell width="page" spacing="none" contentClassName="space-y-5" className="relative z-10">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="font-display text-xl font-bold tracking-tight text-text-strong">
-              {t(user ? "home.recommended" : "navigation.home")}
-            </h1>
+      <PageShell spacing="none" contentClassName="space-y-6 sm:space-y-8">
+        <div ref={feedRef} className="space-y-4">
+          <div className={user ? "flex flex-wrap items-center justify-between gap-3" : "sr-only"}>
+            <h1 className="font-display text-xl font-bold tracking-tight">{t(user ? "home.recommended" : "navigation.home")}</h1>
+            {user && (
+              <button
+                type="button"
+                onClick={() => void openCustomize()}
+                className="mf-focus inline-flex items-center gap-1.5 px-3.5 h-9 max-sm:min-h-11 rounded-lg border border-line bg-emphasis/[0.03] hover:bg-emphasis/[0.07] text-xs font-medium text-text-body hover:text-emphasis transition-colors cursor-pointer"
+              >
+                <Sliders className="size-3.5 shrink-0" aria-hidden />
+                <span>{t("home.customize")}</span>
+              </button>
+            )}
           </div>
-          {user && (
-            <button
-              type="button"
-              onClick={() => void openCustomize()}
-              className="mf-focus shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-3.5 h-9 max-sm:min-h-[44px] rounded-lg border border-line bg-emphasis/[0.03] hover:bg-emphasis/[0.07] text-xs font-medium text-text-body hover:text-emphasis transition-colors duration-fast ease-soft cursor-pointer"
-            >
-              <Sliders className="w-3.5 h-3.5 shrink-0" />
-              <span>{t("home.customize")}</span>
-            </button>
+          {visibleSections.length > 1 && (
+            <nav aria-label={t("home.sections")} className="grid grid-cols-3 md:grid-cols-[repeat(auto-fit,minmax(110px,1fr))] gap-1 rounded-xl bg-surface/80 border border-line-subtle p-1">
+              {visibleSections.map(({ shelf }) => {
+                const Icon = iconFor(shelf);
+                const title = shelfTitle(shelf, locale);
+                return (
+                  <a key={shelf.slug} href={`#shelf-${shelf.slug}`} title={title}
+                    className="mf-focus flex min-w-0 items-center justify-center gap-1.5 min-h-11 rounded-lg px-1 text-sm max-[420px]:flex-col max-[420px]:gap-1 max-[420px]:py-1 max-[420px]:text-xs font-medium text-text-body hover:bg-primary/10 hover:text-primary transition-colors">
+                    <Icon className="size-4 shrink-0 text-primary" aria-hidden />
+                    <span className="max-w-full truncate">{title}</span>
+                  </a>
+                );
+              })}
+            </nav>
           )}
+          {showSkeleton && <div aria-hidden className="h-24 sm:h-14 rounded-xl bg-emphasis/[0.04] animate-pulse" />}
         </div>
 
         {failed && (
@@ -256,9 +302,12 @@ export default function HomePage() {
             {[1, 2].map((i) => (
               <div key={i} className="space-y-4">
                 <div className="h-5 w-40 bg-emphasis/[0.04] rounded-md animate-pulse" />
-                <div className="grid gap-3 grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))]">
-                  {Array.from({ length: 6 }).map((_, j) => (
-                    <div key={j} className="aspect-square rounded-card bg-emphasis/[0.02] border border-line-subtle animate-pulse" />
+                <div className="grid gap-3 sm:gap-4" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0,1fr))` }}>
+                  {Array.from({ length: columns }).map((_, j) => (
+                    <div key={j} className="space-y-2 animate-pulse">
+                      <div className={`${i === 1 ? "aspect-square" : "aspect-[3/4]"} rounded-card bg-emphasis/[0.04]`} />
+                      <div className="h-4 w-3/4 rounded bg-emphasis/[0.04]" />
+                    </div>
                   ))}
                 </div>
               </div>
@@ -279,18 +328,49 @@ export default function HomePage() {
         ) : (
           visibleSections.map(({ shelf, items, total }) => {
             const title = shelfTitle(shelf, locale);
+            const preview = shelfPreview(items, columns);
+            const canExpand = preview.length < items.length;
+            const open = canExpand && expanded[shelf.slug] === true;
+            const ratio = open ? undefined : shelfCoverRatio(items);
+            // 少量条目保留至少四个桌面列位，防止单张封面撑满整页。
+            const previewColumns = Math.min(columns, Math.max(4, preview.length));
+            const gridId = `shelf-items-${shelf.slug}`;
+            const mixedKinds = items.some((item) => item.kind !== items[0].kind);
+            const cards = (open ? items : preview).map((item) => (
+              <EntityCard
+                key={item.id}
+                id={item.id}
+                kind={item.kind}
+                badgeLabel={open || mixedKinds ? badgeFor(item.kind, kinds, locale, tr) : undefined}
+                title={pickRecordTitle(locale, item.translations, item.title, {
+                  order: titleOrder,
+                  originalLanguage: item.original_language,
+                })}
+                baseTitle={item.title}
+                tags={getEntityTagLabels(definitions, item.kind, item.attributes, locale)}
+                pictureUrl={displayCover(item).url}
+                previewRatio={ratio}
+                isAdult={isAdultEntity(item)}
+              />
+            ));
             return (
-              <section key={shelf.slug} id={`shelf-${shelf.slug}`} aria-labelledby={`shelf-title-${shelf.slug}`} className="scroll-mt-[calc(var(--mf-header-h)+1rem)] space-y-4">
+              <section key={shelf.slug} id={`shelf-${shelf.slug}`} aria-labelledby={`shelf-title-${shelf.slug}`} className="scroll-mt-[calc(var(--mf-header-h)+1rem)] space-y-3">
                 <SectionTitle
                   id={`shelf-title-${shelf.slug}`}
+                  variant="shelf"
                   actions={
                     <>
-                      <span className="shrink-0 whitespace-nowrap px-2 py-0.5 rounded-chip bg-emphasis/[0.06] text-text-muted text-xs font-mono">
-                        {t("home.itemCount", { count: (total ?? items.length).toString() })}
-                      </span>
+                      {canExpand && (
+                        <button type="button" aria-expanded={open} aria-controls={gridId}
+                          onClick={() => setExpanded((prev) => ({ ...prev, [shelf.slug]: !open }))}
+                          className="mf-focus inline-flex items-center gap-1 min-h-11 sm:min-h-9 px-2 rounded-lg text-xs text-text-body hover:text-primary hover:bg-primary/10 cursor-pointer">
+                          {t(open ? "common.collapse" : "common.expand")}
+                          <ChevronDown className={`size-4 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
+                        </button>
+                      )}
                       <Link
                         href={"/explore?" + shelfExploreParam(shelf)}
-                        className="mf-focus shrink-0 whitespace-nowrap inline-flex items-center gap-1 min-h-9 text-xs text-primary hover:underline"
+                        className="mf-focus inline-flex items-center gap-1 min-h-11 sm:min-h-9 text-sm font-medium text-primary hover:underline"
                       >
                         <span>{t("home.viewAll")}</span>
                         <ArrowRight className="w-3.5 h-3.5 shrink-0" aria-hidden />
@@ -298,35 +378,21 @@ export default function HomePage() {
                     </>
                   }
                 >
-                  {title}
+                  <span className="truncate" title={title}>{title}</span>{" "}
+                  <span className="whitespace-nowrap text-xs tabular-nums font-normal text-text-muted">
+                    {t("home.itemCount", { count: (total ?? items.length).toLocaleString(locale) })}
+                  </span>
                 </SectionTitle>
 
-                <EntityCardGrid className="grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))]">
-                  {items.filter((item) => adultMode !== "hide" || !isAdultEntity(item)).map((item) => {
-                    const displayTitle = pickRecordTitle(locale, item.translations, item.title, {
-                      order: titleOrder,
-                      originalLanguage: item.original_language,
-                    });
-                    // 角标显示**实体类型**（八骨架 kind），不是业务分类：
-                    // 分类由货架（catalog.shelves）承担，业务类型在卡片正文里另行展示。
-                    const badge = badgeFor(item.kind, kinds, locale, tr);
-                    // 首页分区只看封面（首张图）：多图画廊在详情页。
-                    const cover = displayCover(item);
-                    return (
-                      <EntityCard
-                        key={item.id}
-                        id={item.id}
-                        kind={item.kind}
-                        badgeLabel={badge}
-                        title={displayTitle}
-                        baseTitle={item.title}
-                        tags={getEntityTagLabels(definitions, item.kind, item.attributes, locale)}
-                        pictureUrl={cover.url}
-                        isAdult={isAdultEntity(item)}
-                      />
-                    );
-                  })}
-                </EntityCardGrid>
+                <div id={gridId}>
+                  {open ? (
+                    <EntityCardGrid className="grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))]">{cards}</EntityCardGrid>
+                  ) : (
+                    <div className="grid gap-3 sm:gap-4" style={{ gridTemplateColumns: `repeat(${previewColumns}, minmax(0,1fr))` }}>
+                      {cards}
+                    </div>
+                  )}
+                </div>
               </section>
             );
           })
@@ -366,11 +432,7 @@ export default function HomePage() {
   );
 }
 
-// 卡片左上角角标 = 实体类型（八骨架 kind），名称取服务端 definitions 的多语言 kinds，
-// 缺失时回退前端字典的同名键。**不再**用业务类型当"分类"角标：
-//   * 业务类型（album/song/动画…）是动态类型，本就该在卡片正文里以类型标签呈现；
-//   * "分类"这件事只由货架（catalog.shelves，数据驱动、后台可配、名称多语言）承担。
-// 这样页面不再出现"系统自己发明一套固定分类"的东西。
+// 展开或混合类型时显示实体类型角标。业务类型仍由卡片正文中的动态标签呈现。
 function badgeFor(
   kind: string,
   kinds: KindMap | null,

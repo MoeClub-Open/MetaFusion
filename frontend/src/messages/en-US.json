@@ -326,6 +326,7 @@
   "theme.light": "Light",
   "theme.system": "System",
   "theme.accentLabel": "Accent color",
+  "home.sections": "Home sections",
   "home.viewAll": "View all",
   "users.profile.stats.topics": "Topics",
   "users.profile.stats.comments": "Replies",

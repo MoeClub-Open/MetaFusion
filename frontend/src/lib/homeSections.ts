@@ -7,6 +7,7 @@
 //   * 系统预设就是首页的默认布局本身（"恢复默认"＝清空偏好回落到它）；
 //     用户改的始终是自己的副本，不动系统货架，也不影响别人。
 import type { ElementType } from "react";
+import { displayCover, inferCoverRatio, type CoverBearing } from "./cover";
 import {
   BookOpen,
   Camera,
@@ -141,6 +142,32 @@ export function iconFor(shelf: { slug?: string | null; icon?: string | null }): 
 
 export function shelfTitle(shelf: ShelfLike, locale: string): string {
   return resolveLocalizedName(shelf.names || undefined, locale, shelf.slug);
+}
+
+/** 仅在折叠预览中略过重复的封面，保留第一次出现的顺序。无图条目彼此独立。 */
+export function shelfPreview<T extends CoverBearing>(items: readonly T[], columns: number): T[] {
+  if (columns <= 0) return [];
+  const seen = new Set<string>();
+  const preview: T[] = [];
+  for (const item of items) {
+    const { url } = displayCover(item);
+    if (url && seen.has(url)) continue;
+    if (url) seen.add(url);
+    preview.push(item);
+    if (preview.length >= columns) break;
+  }
+  return preview;
+}
+
+/** 用分区内最常见的作品形式统一预览行高。用词项编码，避免切换语言或加载字典时跳动。 */
+export function shelfCoverRatio(items: readonly { attributes?: Record<string, unknown> }[]): number {
+  const counts = new Map<number, number>();
+  for (const item of items) {
+    const form = String(item.attributes?.creation_form ?? "").replaceAll("_", " ");
+    const ratio = inferCoverRatio([form]);
+    counts.set(ratio, (counts.get(ratio) ?? 0) + 1);
+  }
+  return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? inferCoverRatio();
 }
 
 /** 分区“查看全部”进入探索页的参数编码：透传开放标签与首个非空词表/字段条件。 */

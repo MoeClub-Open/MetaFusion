@@ -326,6 +326,7 @@
   "theme.light": "淺色",
   "theme.system": "跟隨系統",
   "theme.accentLabel": "主題強調色",
+  "home.sections": "首頁分區",
   "home.viewAll": "查看全部",
   "users.profile.stats.topics": "討論主題",
   "users.profile.stats.comments": "互動回應",
