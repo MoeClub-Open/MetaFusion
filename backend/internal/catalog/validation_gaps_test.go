@@ -260,7 +260,7 @@ func TestValidateExternalLinks(t *testing.T) {
 func TestMergeConflictKeys(t *testing.T) {
 	// 合并键口径锁死（离线断言，不连库）：
 	//   - Subjects 合并键=（work, role），同键 attributes 不同即冲突；
-	//   - Contents 合并键=expression_id，同表达即冲突检查（不再双留）；
+	//   - Contents 按位置和（expression_id, locator）校验，见 TestMergeTrackInclusions；
 	//   - ExternalLinks 同 kind 冲突值即冲突。
 	// 具体合并循环在 mergeReferences（需 DB），此处只锁"键选择" helper 语义：
 	// 用 validateEntity 的同口径错误码保证两者一致。

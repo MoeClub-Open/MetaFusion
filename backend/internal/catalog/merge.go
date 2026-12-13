@@ -72,6 +72,52 @@ func rewriteEntityRefs(d Definitions, e *Entity, source, target string) {
 	}
 }
 
+// 合并 Track 时按位置对齐，再检查表达和定位。合并 Expression 或改写定位中的引用时，
+// 即使没有新增行，也须重新检查同一 Track 内是否有两个位置指向了同一切片。
+func mergeTrackInclusions(trackID string, target, source []Inclusion) ([]Inclusion, error) {
+	rows := make([]Inclusion, 0, len(target)+len(source))
+	byPosition := make(map[int]int)
+	bySlice := make(map[string]int)
+	for _, items := range [][]Inclusion{target, source} {
+		for _, row := range items {
+			key := inclusionIdentity(row)
+			if pos, found := bySlice[key]; found && pos != row.Position {
+				return nil, errWithDetails("merge_content_conflict", map[string]any{
+					"track_id": trackID, "position": row.Position, "other_position": pos, "reason": "duplicate_content",
+				})
+			}
+			if i, found := byPosition[row.Position]; found {
+				prev := &rows[i]
+				if inclusionIdentity(*prev) != key || (len(prev.Attributes)+len(row.Attributes) != 0 && encode(prev.Attributes) != encode(row.Attributes)) {
+					return nil, errWithDetails("merge_content_conflict", map[string]any{
+						"track_id": trackID, "position": row.Position, "reason": "position_conflict",
+					})
+				}
+				// 同一事实可有多条查证记录。按完整来源保留首次顺序，不按 URL 折叠不同引文。
+				seen := map[string]bool{}
+				var sources []Source
+				for _, list := range [][]Source{prev.Sources, row.Sources} {
+					for _, src := range list {
+						id := encode(src)
+						if !seen[id] {
+							seen[id] = true
+							sources = append(sources, src)
+						}
+					}
+				}
+				prev.Sources = sources
+				continue
+			}
+			byPosition[row.Position] = len(rows)
+			bySlice[key] = row.Position
+			rows = append(rows, row)
+		}
+	}
+	// 审计快照的内容顺序要与按 position 回读结构表一致。
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Position < rows[j].Position })
+	return rows, nil
+}
+
 // mergeExternalLinks 把源缺的 (kind,url) 补给目标（幂等）；同 kind+url 已存在则跳过，
 // 同 kind 但 url/external_id 冲突则报错。metafusion_import 不复制（源行保留别名）。
 func mergeExternalLinks(target, source []ExternalLink) ([]ExternalLink, error) {
@@ -370,27 +416,18 @@ func mergeReferences(ctx context.Context, tx *sql.Tx, source, target Entity, u U
 				}
 			}
 		}
-		if id == target.ID && source.Kind == "track" {
-			// 同表达不同位置不得双留：合并键为 expression_id（与 validateEntity 的
-			// duplicate_content 同口径），源表达在目标已存在即冲突检查——
-			// locator/attributes 不同报 merge_content_conflict，同值视为重复跳过；
-			// 同 position 不同表达同样冲突。position 保留目标值。
-			for _, c := range source.Contents {
-				hit := -1
-				for i, other := range e.Contents {
-					if c.ExpressionID == other.ExpressionID || c.Position == other.Position {
-						hit = i
-						break
-					}
+		if e.Kind == "track" {
+			var incoming Entity
+			if id == target.ID && len(source.Contents) > 0 {
+				// 源切片本身也可能通过动态字段引用源 Track。只改写副本，保留源修订。
+				if err := json.Unmarshal([]byte(encode(source.Contents)), &incoming.Contents); err != nil {
+					return err
 				}
-				if hit < 0 {
-					e.Contents = append(e.Contents, c)
-					continue
-				}
-				hitRow, srcRow := e.Contents[hit], c
-				if hitRow.ExpressionID != srcRow.ExpressionID || hitRow.Position != srcRow.Position || encode(hitRow.Locator) != encode(srcRow.Locator) || encode(hitRow.Attributes) != encode(srcRow.Attributes) {
-					return fmt.Errorf("merge_content_conflict")
-				}
+				rewriteEntityRefs(v.Document, &incoming, source.ID, target.ID)
+			}
+			e.Contents, err = mergeTrackInclusions(id, e.Contents, incoming.Contents)
+			if err != nil {
+				return err
 			}
 		}
 		// ExternalLinks 合并：目标缺的键从源补齐（幂等——重复合并结果一致）；

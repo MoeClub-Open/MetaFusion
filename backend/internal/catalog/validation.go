@@ -1380,6 +1380,15 @@ func (d Definitions) attributeKeys(kind string) []string {
 	sort.Strings(keys)
 	return keys
 }
+
+// 整轨收录未传定位和空定位表示同一事实。只归一去重键，不改动原始记录。
+func inclusionIdentity(c Inclusion) string {
+	if len(c.Locator) == 0 {
+		return c.ExpressionID
+	}
+	return c.ExpressionID + "|" + encode(c.Locator)
+}
+
 func (d Definitions) validateEntity(e Entity, reference func(string, []string) error, historical bool, mediumFormat ...string) error {
 	if !contains(Kinds, e.Kind) || strings.TrimSpace(e.Title) == "" || len(e.Title) > 2000 || e.Position < 0 {
 		return fmt.Errorf("invalid_entity")
@@ -1457,7 +1466,7 @@ func (d Definitions) validateEntity(e Entity, reference func(string, []string) e
 			return fmt.Errorf("duplicate_position")
 		}
 		positions[c.Position] = true
-		exprLocKey := c.ExpressionID + "|" + encode(c.Locator)
+		exprLocKey := inclusionIdentity(c)
 		if seenExprLoc[exprLocKey] {
 			return fmt.Errorf("duplicate_content")
 		}
