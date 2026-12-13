@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { Button, Checkbox, Input, Select, Table, type TableColumnsType } from "antd";
-import { ArrowLeft, ArrowRight, ArrowUpRight, CornerDownRight, Network, RotateCcw } from "lucide-react";
+import { useEffect, useReducer, useRef, useState } from "react";
+import { Button, Checkbox, Dropdown, Input, Select, Table, type TableColumnsType } from "antd";
+import { ArrowLeft, ArrowRight, ArrowUpRight, ChevronRight, CornerDownRight, Ellipsis, Network, RotateCcw } from "lucide-react";
 import { title, type Entity } from "@/components/catalog/api";
 import { FieldValue } from "@/components/catalog/TemplateAttributeSections";
 import { useTitleDisplayOrder } from "@/hooks/useTitleDisplayOrder";
@@ -12,11 +12,13 @@ import { fetchApi } from "@/lib/api";
 import { useAuth } from "@/lib/authContext";
 import { can, canEditEntity, CATALOG_RELATION_EDIT } from "@/lib/permissions";
 import { getFieldName, getKindName, getRelationName, resolveKindOptions, useDefinitions } from "@/lib/definitions";
-import { edgeEditor, endpointHint, linksPath, PAGE_LENGTH, type DeskEdge, type LinkFilters } from "@/lib/linkBrowser";
+import {
+  edgeEditor, endpointHint, linksPath, navigateTrail, PAGE_LENGTH, startTrail,
+  type DeskEdge, type LinkFilters, type LinkSubject,
+} from "@/lib/linkBrowser";
 import { validPartialISODate } from "@/lib/relationDirectory";
 import { clampSearchQuery } from "@/lib/searchQuery";
 
-type Subject = { id: string; label: string };
 type Page = { subject_id: string; entities: Record<string, Entity>; items: DeskEdge[]; has_more: boolean };
 const categories = ["ownership", "placement", "inclusion", "semantic", "reference"] as const;
 
@@ -29,7 +31,7 @@ export function RelationshipExplorer() {
   const [choices, setChoices] = useState<Entity[]>([]);
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [selected, setSelected] = useState<Subject>();
+  const [selected, setSelected] = useState<LinkSubject>();
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -87,17 +89,29 @@ export function RelationshipBrowser(props: BrowserProps) {
   return <LinkNavigator key={props.subjectId} {...props} />;
 }
 
-type Location = { entity: Subject; filters: LinkFilters; page: number };
-
-/** 在当前面板沿边移动。返回时恢复上一层的服务端过滤条件和页码。 */
+/** 在当前面板沿边移动。每次访问都可以从历史中恢复，切换搜索起点时重新开始。 */
 function LinkNavigator({ subjectId, subjectLabel }: BrowserProps) {
   const { t, locale } = useI18n();
   const { user } = useAuth();
   const order = useTitleDisplayOrder();
   const { definitions, kinds, relationshipRules } = useDefinitions();
-  const [history, setHistory] = useState<Location[]>([]);
-  const [current, setCurrent] = useState<Location>({ entity: { id: subjectId, label: subjectLabel ?? "" }, filters: {}, page: 1 });
-  const { entity, filters, page } = current;
+  const [{ visits, index }, navigate] = useReducer(navigateTrail, { id: subjectId, label: subjectLabel ?? "" }, startTrail);
+  const { entity, filters, page } = visits[index];
+  const location = useRef<HTMLAnchorElement>(null);
+  const previousIndex = useRef(index);
+  const panel = useRef<HTMLDivElement>(null);
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    // 桌面端的检查抽屉也可能很窄，按实际面板宽度决定是否合并关系列。
+    const observer = new ResizeObserver(([entry]) => setNarrow(entry.contentRect.width < 560));
+    observer.observe(panel.current!);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    // 从较长表格的末端跳转时，把焦点带回当前条目。首次打开面板或输入筛选时不抢焦点。
+    if (previousIndex.current !== index) location.current?.focus();
+    previousIndex.current = index;
+  }, [index]);
   const [result, setResult] = useState<{ path: string; data?: Page }>();
   const [retry, setRetry] = useState(0);
   const valid = !filters.asOf || validPartialISODate(filters.asOf);
@@ -124,18 +138,33 @@ function LinkNavigator({ subjectId, subjectLabel }: BrowserProps) {
     const entry = data?.entities[id];
     return entry ? title(entry, locale, order) || id : id;
   };
-  const here = entity.label || label(entity.id);
-  const follow = (id: string) => {
-    setHistory([...history, { ...current, entity: { id: entity.id, label: here } }]);
-    setCurrent({ entity: { id, label: label(id) }, filters: {}, page: 1 });
+  const here = data?.entities[entity.id] ? label(entity.id) : entity.label || entity.id;
+  const currentKind = data?.entities[entity.id]?.kind ?? entity.kind;
+  const follow = (id: string) => navigate({
+    type: "follow", target: { id, label: label(id), kind: data?.entities[id]?.kind }, currentLabel: here, currentKind,
+  });
+  const change = (patch: LinkFilters) => navigate({ type: "filter", patch });
+  const jump = (index: number) => navigate({ type: "jump", index });
+  const visitName = (i: number) => {
+    const { label, id, kind } = visits[i].entity;
+    return [i + 1, label, kind && getKindName(kinds, kind, locale), id.slice(-8)].filter(Boolean).join(" · ");
   };
-  const change = (next: LinkFilters) => setCurrent({ entity, filters: { ...filters, ...next }, page: 1 });
+  const crumb = (i: number) => (
+    <li className="flex min-w-0 max-w-[25%] items-center gap-1">
+      <button type="button" className="mf-focus min-w-0 py-1 text-left text-text-body hover:text-primary hover:underline"
+        aria-label={visitName(i)} title={visitName(i)} onClick={() => jump(i)}>
+        <span className="block truncate">{visits[i].entity.label}</span>
+        <span className="block truncate text-[11px] text-text-muted">{i + 1} · {visits[i].entity.id.slice(-8)}</span>
+      </button>
+      <ChevronRight className="size-3 shrink-0 text-text-muted" aria-hidden />
+    </li>
+  );
   const endpoint = (id: string) => (
     <div className="min-w-0 text-xs">
-      {id === entity.id ? <span className="font-medium break-all">{here}</span> :
+      {id === entity.id ? <span className="font-medium [overflow-wrap:anywhere]">{here}</span> :
         <button type="button" className="mf-focus inline-flex max-w-full items-center gap-1 text-left text-primary hover:underline"
           title={t("deskLinks.follow")} onClick={() => follow(id)}>
-          <span className="break-all">{label(id)}</span><CornerDownRight className="size-3 shrink-0" aria-hidden />
+          <span className="min-w-0 [overflow-wrap:anywhere]">{label(id)}</span><CornerDownRight className="size-3 shrink-0" aria-hidden />
         </button>}
       {data?.entities[id] && <div className="break-words text-text-muted" title={id}>
         {getKindName(kinds, data.entities[id].kind, locale)} · {endpointHint(id, data.entities[id].attributes)}
@@ -173,7 +202,22 @@ function LinkNavigator({ subjectId, subjectLabel }: BrowserProps) {
       </div>
     </div>;
   };
-  const columns: TableColumnsType<DeskEdge> = [
+  // 窄屏保留关系的实际方向与两端，第三方属性引用也不能简化成“当前对象 → 对端”。
+  const columns: TableColumnsType<DeskEdge> = narrow ? [
+    { title: t("editor.relation.addType"), key: "edge", render: (_, row) => (
+      <div className="space-y-1 [overflow-wrap:anywhere]">
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <span className="font-medium">{ruleName(row.rule_code)}</span>
+          <span className="text-xs text-text-muted">{categoryName(row.class)} · {t(`relationView.${row.direction}`)}</span>
+        </div>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-2">
+          <div className="min-w-0"><span className="sr-only">{t("relationView.source")}</span>{endpoint(row.source_id)}</div>
+          <ArrowRight className="mt-0.5 size-3.5 text-text-muted" aria-hidden />
+          <div className="min-w-0"><span className="sr-only">{t("editor.relation.addTarget")}</span>{endpoint(row.target_id)}</div>
+        </div>
+      </div>
+    ) },
+  ] : [
     { title: t("relationView.source"), key: "source", render: (_, row) => endpoint(row.source_id) },
     { title: t("editor.relation.addType"), key: "rule", width: "30%", render: (_, row) => (
       <div className="text-xs break-words">
@@ -184,14 +228,52 @@ function LinkNavigator({ subjectId, subjectLabel }: BrowserProps) {
     { title: t("editor.relation.addTarget"), key: "target", render: (_, row) => endpoint(row.target_id) },
   ];
   const rules = relationshipRules.filter(rule => !filters.category || filters.category === rule.class);
-  return <div className="min-w-0 space-y-3">
-    <div className="flex flex-wrap items-center gap-2">
-      {history.length > 0 && <Button size="small" icon={<ArrowLeft className="size-3" />} onClick={() => {
-        setCurrent(history[history.length - 1]); setHistory(history.slice(0, -1));
-      }}>{t("common.back")}</Button>}
-      <Link className="min-w-0 truncate font-semibold text-primary hover:underline" target="_blank" rel="noopener noreferrer" href={`/catalog/${entity.id}`}>{here} <ArrowUpRight className="inline size-3" /></Link>
-      <Button className="ml-auto" size="small" type="text" icon={<RotateCcw className="size-3.5" />} onClick={() => setCurrent({ entity, filters: {}, page: 1 })}>{t("catalog.emptyAction")}</Button>
-    </div>
+  return <div ref={panel} className="min-w-0 space-y-3">
+    <nav aria-label={t("deskLinks.path")} className="@container flex flex-wrap items-center gap-2">
+      {visits.length > 1 && <div className="flex gap-1">
+        <Button disabled={index === 0} aria-label={t("common.back")} title={index ? visitName(index - 1) : t("common.back")}
+          icon={<ArrowLeft className="size-4" />} onClick={() => jump(index - 1)} />
+        <Button disabled={index === visits.length - 1} aria-label={t("deskLinks.forward")}
+          title={index < visits.length - 1 ? visitName(index + 1) : t("deskLinks.forward")}
+          icon={<ArrowRight className="size-4" />} onClick={() => jump(index + 1)} />
+      </div>}
+      {/* 在窄抽屉里单独成行；长路径保留起点、上一跳与当前对象，中间节点按访问顺序收起。 */}
+      <ol className={`flex min-w-0 flex-1 items-center gap-1 text-sm ${visits.length > 1 ? "@max-2xl:order-last @max-2xl:basis-full" : ""}`}>
+        {index > 0 && crumb(0)}
+        {index > 2 && <li className="flex shrink-0 items-center gap-1">
+          <Dropdown trigger={["click"]} menu={{
+            style: { maxHeight: "50vh", overflowY: "auto" },
+            items: visits.slice(1, index - 1).map(({ entity }, i) => ({
+              key: String(i + 1),
+              label: <span className="flex max-w-[min(18rem,70vw)] items-center gap-2" title={visitName(i + 1)}>
+                <span className="truncate">{entity.label}</span>
+                <code className="ml-auto text-xs text-text-muted">{entity.id.slice(-8)}</code>
+              </span>,
+            })),
+            onClick: ({ key }) => jump(Number(key)),
+          }}>
+            <Button type="text" size="small" aria-label={t("deskLinks.moreSteps")} title={t("deskLinks.moreSteps")}
+              icon={<Ellipsis className="size-4" />} />
+          </Dropdown>
+          <ChevronRight className="size-3 text-text-muted" aria-hidden />
+        </li>}
+        {index > 1 && crumb(index - 1)}
+        <li className="min-w-0 flex-1" aria-live="polite">
+          <Link ref={location} className="mf-focus inline-flex max-w-full items-center gap-1 align-middle font-semibold text-primary hover:underline"
+            target="_blank" rel="noopener noreferrer" href={`/catalog/${entity.id}`} aria-current="location" title={`${here} · ${entity.id}`}>
+            <span className="min-w-0">
+              <span className="block truncate">{here}</span>
+              <span className="block truncate text-[11px] font-normal text-text-muted">
+                {currentKind && `${getKindName(kinds, currentKind, locale)} · `}{entity.id.slice(-8)}
+              </span>
+            </span>
+            <ArrowUpRight className="size-3 shrink-0" aria-hidden />
+          </Link>
+        </li>
+      </ol>
+      <Button className="ml-auto" size="small" type="text" icon={<RotateCcw className="size-3.5" />}
+        onClick={() => navigate({ type: "clear" })}>{t("catalog.emptyAction")}</Button>
+    </nav>
     <div className="grid gap-2" style={{gridTemplateColumns: "repeat(auto-fit,minmax(min(100%, 9rem),1fr))"}}>
       <Select allowClear value={filters.direction} placeholder={t("relationView.direction")} aria-label={t("relationView.direction")}
         onChange={direction => change({ direction })} options={["incoming","outgoing"].map(value => ({value, label: t(`relationView.${value}`)}))} />
@@ -213,10 +295,10 @@ function LinkNavigator({ subjectId, subjectLabel }: BrowserProps) {
           locale={{ emptyText: loading ? t("common.loading") : t("editor.relation.none") }}
           expandable={{ expandedRowRender: expand, columnWidth: 36 }}
           dataSource={data?.items ?? []} pagination={false} />
-        <div className="flex items-center justify-end gap-2 text-xs text-text-muted">
+        <div className="flex flex-wrap items-center justify-end gap-2 text-xs text-text-muted">
           {!!data?.items.length && <span>{t("catalog.showingPage", { start: (page - 1) * PAGE_LENGTH + 1, end: (page - 1) * PAGE_LENGTH + data.items.length })}</span>}
-          <Button disabled={loading || page === 1} onClick={() => setCurrent({ ...current, page: page - 1 })}>{t("catalog.previous")}</Button>
-          <Button disabled={!data?.has_more} onClick={() => setCurrent({ ...current, page: page + 1 })}>{t("catalog.next")}</Button>
+          <Button disabled={loading || page === 1} onClick={() => navigate({ type: "page", page: page - 1 })}>{t("catalog.previous")}</Button>
+          <Button disabled={!data?.has_more} onClick={() => navigate({ type: "page", page: page + 1 })}>{t("catalog.next")}</Button>
         </div>
       </>}
   </div>;

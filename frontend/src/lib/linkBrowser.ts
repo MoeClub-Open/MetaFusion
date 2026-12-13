@@ -20,6 +20,43 @@ export type LinkFilters = {
 
 export const PAGE_LENGTH = 25;
 
+export type LinkSubject = { id: string; label: string; kind?: string };
+type Visit = { entity: LinkSubject; filters: LinkFilters; page: number };
+type Trail = { visits: Visit[]; index: number };
+type Navigation =
+  | { type: "follow"; target: LinkSubject; currentLabel: string; currentKind?: string }
+  | { type: "jump"; index: number }
+  | { type: "filter"; patch: LinkFilters }
+  | { type: "clear" }
+  | { type: "page"; page: number };
+
+export function startTrail(entity: LinkSubject): Trail {
+  return { visits: [{ entity, filters: {}, page: 1 }], index: 0 };
+}
+
+/** 每次访问单独保存视图。A → B → A 的两个 A 可以有不同筛选与页码。 */
+export function navigateTrail({ visits, index }: Trail, action: Navigation): Trail {
+  if (action.type === "jump") {
+    const next = action.index;
+    return { visits, index: Number.isInteger(next) && visits[next] ? next : index };
+  }
+  const current = visits[index];
+  if (action.type === "follow") {
+    // 仅沿新关系跳转时舍弃前进记录。检查面板的起点没有标题，离开时补上已解析的名称。
+    const previous = { ...current, entity: { ...current.entity, label: action.currentLabel } };
+    if (action.currentKind) previous.entity.kind = action.currentKind;
+    return {
+      visits: [...visits.slice(0, index), previous, { entity: action.target, filters: {}, page: 1 }],
+      index: index + 1,
+    };
+  }
+  const next = visits.slice();
+  next[index] = action.type === "page"
+    ? { ...current, page: action.page }
+    : { ...current, filters: action.type === "clear" ? {} : { ...current.filters, ...action.patch }, page: 1 };
+  return { visits: next, index };
+}
+
 // 用实际版次信息和 UUID 尾部区分同名对象。时间有序 UUID 的前缀经常相同。
 export function endpointHint(id: string, attributes?: Record<string, unknown>) {
   const detail = [attributes?.disambiguation, attributes?.edition_date]
