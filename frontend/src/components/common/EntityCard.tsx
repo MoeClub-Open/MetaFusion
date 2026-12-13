@@ -6,6 +6,7 @@ import { AdaptiveCardCover } from "./AdaptiveCardCover";
 import { NeutralCover } from "./NeutralCover";
 import { GRID_COVER_ASPECT, inferCoverRatio } from "@/lib/cover";
 import { useAdultContentMode } from "@/lib/adultContent";
+import { isDistinctOriginalTitle } from "@/lib/titles";
 
 export interface EntityCardProps {
   id: string;
@@ -51,18 +52,18 @@ export function EntityCard({
   const blurred = isAdult && mode === "blur";
   // 题名下第二行只放有区分度的事实：原文题名优先，否则退到标签。
   // 与展示题名同文的原题名不渲染——复读一遍只添噪音。
-  const showBaseTitle = !!baseTitle && baseTitle !== title;
+  const showBaseTitle = isDistinctOriginalTitle(baseTitle, title);
   const metaLine = showBaseTitle ? baseTitle : (tags || []).slice(0, compact ? 1 : 3).join(" · ");
-  // 连续缺图时压成短条，空白占位不应与真实海报等高。带状态或种类角标的卡片仍完整显示。
-  const textOnly = compact && !pictureUrl && !isAdult && !badgeLabel;
+  // 首页无图项保留类型文字，避免在混合分区为每个角标都生成一张空海报。
+  const textOnly = compact && !pictureUrl && !isAdult;
 
   return (
     <Link
       href={"/catalog/" + id}
-      aria-label={title}
+      aria-label={badgeLabel ? `${title} · ${badgeLabel}` : title}
       title={showBaseTitle ? `${title}\n${baseTitle}` : title}
       className={`mf-focus group flex min-w-0 flex-col self-start rounded-xl transition-transform duration-base ease-soft ${textOnly
-        ? "justify-center min-h-16 border border-line-subtle bg-surface/80 p-2 sm:p-3 hover:border-primary/40"
+        ? "justify-center min-h-14 border border-line-subtle bg-surface/80 px-2 py-1.5 sm:px-3 hover:border-primary/40 hover:bg-primary/5"
         : "motion-safe:hover:-translate-y-1"}`}
     >
       {!textOnly && <AdaptiveCardCover
@@ -92,6 +93,7 @@ export function EntityCard({
       />}
 
       <div className={textOnly ? "" : compact ? "px-0.5 pt-1.5" : "px-0.5 pt-2.5 pb-1"}>
+        {textOnly && badgeLabel && <p className="truncate text-[11px] font-medium text-primary">{badgeLabel}</p>}
         <h3 className={`font-semibold text-text-strong group-hover:text-primary transition-colors duration-fast ease-soft line-clamp-2 leading-snug ${compact ? "text-[13px] sm:text-sm" : "text-sm mb-1"}`}>
           <span className="inline">{title}</span>
           {qualityStatus === "partial" && (
