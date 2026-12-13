@@ -103,8 +103,8 @@ func (s *Store) CheckSchemaContract(ctx context.Context) error {
 	if err := s.DB.QueryRowContext(ctx, "SELECT version FROM catalog.schema_contract WHERE singleton=true").Scan(&contractVersion); err != nil {
 		return fmt.Errorf("incompatible_schema: current schema contract required (run mf-migrate up): %w", err)
 	}
-	if contractVersion != 52 {
-		return fmt.Errorf("incompatible_schema: catalog schema contract 52 required (run mf-migrate up)")
+	if contractVersion != 53 {
+		return fmt.Errorf("incompatible_schema: catalog schema contract 53 required (run mf-migrate up)")
 	}
 	var adultPrefReady bool
 	if err := s.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='catalog' AND table_name='user_preferences' AND column_name='adult_content_mode')").Scan(&adultPrefReady); err != nil {

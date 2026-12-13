@@ -44,8 +44,9 @@ const (
 )
 
 // ShelfQuery 描述货架收录规则。各子条件之间为 AND；同一数组内为 OR。
-// 空 query 表示收录全部已发布作品。
+// kinds 省略或为空时仅收录 active Work，保持旧规则语义。
 type ShelfQuery struct {
+	Kinds      []string            `json:"kinds,omitempty"`
 	Tags       []string            `json:"tags,omitempty"`
 	Fields     map[string][]string `json:"fields,omitempty"`
 	VocabTerms map[string][]string `json:"vocab_terms,omitempty"`
@@ -120,6 +121,11 @@ func validateShelf(s Shelf) error {
 // 只判形状不判存在性——开放标签无需预先声明；字段/词表项由动态 definitions 决定，写实体与定义发布自会拦住
 // 未声明的码；这里要挡的是"写进去必然取不到值"的空承诺（shelfFilter 会把空白项整个丢掉）。
 func validateShelfQuery(q ShelfQuery) error {
+	if len(q.Kinds) > 0 {
+		if err := validateKinds(q.Kinds); err != nil {
+			return err
+		}
+	}
 	for _, v := range q.Tags {
 		if strings.TrimSpace(v) == "" {
 			return fmt.Errorf("invalid_tags")
@@ -305,9 +311,13 @@ func sortedKeys[V any](m map[string]V) []string {
 }
 
 // shelfFilter 把货架规则编译成 WHERE 片段：子条件之间 AND，同一数组内 OR。
-// 所有规则只收录作品；tags 为开放标签，数组内任一命中即可。
+// 默认作品保留字面量谓词以命中作品局部索引；其它类型与多选在 LIMIT 和 COUNT 前统一过滤。
 func shelfFilter(sh Shelf, args *[]any, alias string) []string {
 	parts := []string{fmt.Sprintf("%s.kind='work'", alias)}
+	if kinds := sh.Query.Kinds; len(kinds) > 0 && !(len(kinds) == 1 && kinds[0] == "work") {
+		*args = append(*args, pq.Array(kinds))
+		parts[0] = fmt.Sprintf("%s.kind = ANY($%d)", alias, len(*args))
+	}
 	if tags := trimAll(sh.Query.Tags); len(tags) > 0 {
 		ors := make([]string, 0, len(tags))
 		for _, tag := range tags {
@@ -363,7 +373,7 @@ func shelfOrderClause(sortKey string) string {
 
 // ListShelfItems 按货架规则求值出实体列表，返回顺序与 sort 一致。
 // 规则里的 fields/vocab_terms/relations 只有服务端能判定，故求值必须在此完成，
-// 前端不再自行近似匹配（那会把非作品实体和无关条目混进推荐）。
+// 前端不再自行近似匹配。
 func (s *Store) ListShelfItems(ctx context.Context, sh Shelf, limit int, u *User) ([]Entity, error) {
 	hideAdult, err := s.shouldHideAdultContent(ctx, u)
 	if err != nil {
@@ -500,7 +510,8 @@ func trimShelfFeedEntity(e Entity, sh Shelf) Entity {
 	}
 	if len(e.Attributes) > 0 {
 		keep := map[string]any{}
-		for _, k := range []string{"creation_form", "content_rating", "tags"} {
+		// 保留不同实体卡片的主分类，以及成人内容判定所需字段。
+		for _, k := range []string{"creation_form", "agent_type", "collection_type", "event_type", "edition_type", "format", "entry_role", "content_rating", "tags"} {
 			if v, ok := e.Attributes[k]; ok {
 				keep[k] = v
 			}
@@ -718,7 +729,7 @@ func (s *Store) EvaluateShelfFeed(ctx context.Context, perShelf int, u *User) ([
 // 单独成函数：名称四语覆盖由 names_coverage_test 直接断言，不只依赖启动写库。
 func shelfSeeds() []Shelf {
 	return []Shelf{
-		{Slug: "music", Names: map[string]string{"zh-CN": "音乐", "zh-TW": "音樂", "ja": "音楽", "ja-JP": "音楽", "en-US": "Music"}, Query: ShelfQuery{VocabTerms: map[string][]string{"creation_form": {"song", "single", "ep", "original_album", "doujin_album", "soundtrack", "compilation_album", "music_video", "music"}}}, Sort: "updated", Icon: "Disc", Enabled: true, SortOrder: 10},
+		{Slug: "music", Names: map[string]string{"zh-CN": "音乐", "zh-TW": "音樂", "ja": "音楽", "ja-JP": "音楽", "en-US": "Music"}, Query: ShelfQuery{VocabTerms: map[string][]string{"creation_form": {"original_album", "doujin_album", "compilation_album", "soundtrack", "ep"}}}, Sort: "updated", Icon: "Disc", Enabled: true, SortOrder: 10},
 		{Slug: "anime", Names: map[string]string{"zh-CN": "动画", "zh-TW": "動畫", "ja": "アニメ", "ja-JP": "アニメ", "en-US": "Anime"}, Query: ShelfQuery{VocabTerms: map[string][]string{"creation_form": {"tv_anime", "theater_anime", "ova", "ona"}}}, Sort: "updated", Icon: "Tv", Enabled: true, SortOrder: 20},
 		{Slug: "films", Names: map[string]string{"zh-CN": "电影", "zh-TW": "電影", "ja": "映画", "ja-JP": "映画", "en-US": "Films"}, Query: ShelfQuery{VocabTerms: map[string][]string{"creation_form": {"film", "tv_drama", "screen"}}}, Sort: "updated", Icon: "Film", Enabled: true, SortOrder: 30},
 		{Slug: "novels", Names: map[string]string{"zh-CN": "小说", "zh-TW": "小說", "ja": "小説", "ja-JP": "小説", "en-US": "Novels"}, Query: ShelfQuery{VocabTerms: map[string][]string{"creation_form": {"light_novel", "novel_general", "manga_serialized", "manga_volume", "artbook", "literature"}}}, Sort: "updated", Icon: "BookOpen", Enabled: true, SortOrder: 40},

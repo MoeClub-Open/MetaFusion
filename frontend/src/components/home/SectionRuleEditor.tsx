@@ -3,6 +3,7 @@
 // 单个分区的编辑器：标题（多语言）+ 收录规则（开放标签/字段/词表项/关系）+ 排序 + 图标。
 // 规则形状与后台货架编辑器一致，只是这里的改动只写进用户自己的偏好，不碰系统货架。
 import React, { useMemo, useState } from "react";
+import { ShelfKindPicker } from "./ShelfKindPicker";
 import { Plus, X } from "lucide-react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { DynamicNamesEditor } from "@/components/common/DynamicNamesEditor";
@@ -12,6 +13,7 @@ import {
   getTermName,
   resolveLocalizedName,
   type DynamicDefinitions,
+  type KindMap,
 } from "@/lib/definitions";
 import {
   ICON_NAMES,
@@ -35,6 +37,7 @@ const SORT_LABEL_KEY: Record<SectionSort, string> = {
 type Props = {
   row: SectionRow;
   defs: DynamicDefinitions | null;
+  kinds: KindMap;
   /** 只用于分区定义类字段；父组件据此把系统行标记为"已覆盖"。 */
   onChange: (patch: Partial<SectionRow>) => void;
 };
@@ -104,7 +107,7 @@ const inputClass =
 const addButtonClass =
   "shrink-0 px-2.5 py-1.5 rounded bg-emphasis/[0.06] hover:bg-emphasis/[0.12] text-text-body hover:text-emphasis text-xs cursor-pointer";
 
-export function SectionRuleEditor({ row, defs, onChange }: Props) {
+export function SectionRuleEditor({ row, defs, kinds, onChange }: Props) {
   const { t, locale } = useI18n();
   const query = row.query;
   const setQuery = (patch: Partial<ShelfQuery>) => onChange({ query: { ...query, ...patch } });
@@ -194,6 +197,8 @@ export function SectionRuleEditor({ row, defs, onChange }: Props) {
         value={row.names}
         onChange={(names) => onChange({ names })}
       />
+
+      <ShelfKindPicker query={query} kinds={kinds} defs={defs} onChange={(kinds) => setQuery({ kinds })} />
 
       <Block title={t("home.customizeOpenTags")}>
         {selectedTags.length > 0 && (

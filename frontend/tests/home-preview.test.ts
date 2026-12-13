@@ -1,27 +1,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { shelfCoverRatio, shelfPreview } from "../src/lib/homeSections";
-import type { CoverBearing } from "../src/lib/cover";
+import { buildRows, normalizePreferences, shelfExploreParam, shelfPreview, toPreferences } from "../src/lib/homeSections";
 
-test("shelf preview skips shared artwork without mutating the expanded feed", () => {
-  const cover = { origin: "release", url: "/album.jpg" } as const;
-  const items: CoverBearing[] = [
-    { id: "track1", display_cover: cover },
-    { id: "track2", display_cover: cover },
-    { id: "track3", pictures: [{ url: "/single.jpg" }], display_cover: cover },
-    { id: "album", pictures: [{ url: "/album.jpg" }] },
-    { id: "missing1" },
-    { id: "missing2", pictures: [] },
-  ];
-  assert.deepEqual(shelfPreview(items, 3).map(i => i.id), ["track1", "track3", "missing1"]);
-  assert.deepEqual(shelfPreview(items, 6).map(i => i.id), ["track1", "track3", "missing1", "missing2"]);
-  assert.deepEqual(items.map(i => i.id), ["track1", "track2", "track3", "album", "missing1", "missing2"]);
+test("masonry preview keeps shared artwork and preserves feed order", () => {
+  const items = Array.from({ length: 8 }, (_, id) => ({ id, pictures: [{ url: "/album.jpg" }] }));
+  assert.deepEqual(shelfPreview(items, 3), items.slice(0, 6));
   assert.deepEqual(shelfPreview(items, 0), []);
+  assert.equal(items.length, 8);
 });
 
-test("preview ratio follows the most common format independently of translated tags", () => {
-  const works = (...forms: string[]) => forms.map(creation_form => ({ attributes: { creation_form } }));
-  assert.equal(shelfCoverRatio(works("film", "song", "original_album")), 1);
-  assert.equal(shelfCoverRatio(works("tv_anime", "film", "song")), 2 / 3);
-  assert.equal(shelfCoverRatio([{}]), 3 / 4);
+test("shelf kinds round-trip through preferences and the explore link", () => {
+  const section = { slug: "recordings", names: { "zh-CN": "录音" }, query: { kinds: ["expression", "track"], tags: ["live"] } };
+  const prefs = normalizePreferences({ order: [], hidden: [], sections: [section] });
+  const [saved] = toPreferences(buildRows(prefs, [], [])).sections;
+  assert.deepEqual(saved.query, section.query);
+  const params = new URLSearchParams(shelfExploreParam(saved));
+  assert.equal(params.get("kind"), null);
+  assert.equal(params.get("kinds"), "expression,track");
+  assert.equal(params.get("tags"), "live");
+  assert.equal(shelfExploreParam({ slug: "old" }), "kind=work");
+  assert.equal(shelfExploreParam({ slug: "tracks", query: { kinds: ["track"] } }), "kind=track");
 });

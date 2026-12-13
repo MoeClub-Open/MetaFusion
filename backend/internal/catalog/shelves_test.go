@@ -2,9 +2,13 @@ package catalog
 
 import (
 	"context"
+	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/metafusion/metafusion-app/migrations"
 )
 
 // 白名单与求值必须一一对应：validateShelf 放行、求值却没人消费的取值就是空承诺
@@ -39,6 +43,7 @@ func TestShelfQueryShapeValidation(t *testing.T) {
 		query ShelfQuery
 		want  string
 	}{
+		{"无效实体种类", ShelfQuery{Kinds: []string{"work", "album"}}, "invalid_kind"},
 		{"空标签码", ShelfQuery{Tags: []string{"film", " "}}, "invalid_tags"},
 		{"非法字段码", ShelfQuery{Fields: map[string][]string{"Not-A-Code": {"x"}}}, "invalid_fields"},
 		{"空字段取值", ShelfQuery{Fields: map[string][]string{"tags": {""}}}, "invalid_fields"},
@@ -53,6 +58,60 @@ func TestShelfQueryShapeValidation(t *testing.T) {
 				t.Fatalf("got %v want %s", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestShelfKindsAndAlbumDefaults(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	album := f.save(Entity{Kind: "work", Title: "Album", Attributes: map[string]any{"creation_form": "original_album"}})
+	song := f.save(Entity{Kind: "work", Title: "Song", Attributes: map[string]any{"creation_form": "song"}})
+	x := f.save(Entity{Kind: "expression", Title: "Recording", WorkID: song.ID})
+	r := f.save(Entity{Kind: "release", Title: "Release", Subjects: []Subject{{WorkID: album.ID, Role: "primary"}, {WorkID: song.ID, Role: "compilation", Position: 1}}})
+	m := f.save(Entity{Kind: "medium", Title: "Disc", ReleaseID: r.ID})
+	track := f.save(Entity{Kind: "track", Title: "Track", MediumID: m.ID, Position: 1, Contents: []Inclusion{{ExpressionID: x.ID, Position: 1}}})
+	music := shelfSeeds()[0]
+	if got := shelfItemIDs(t, f, ctx, music); !reflect.DeepEqual(got, []string{album.ID}) {
+		t.Fatalf("default music items = %v", got)
+	}
+	// 单类型与混合分区不能共用缓存，total 在截断前计算。
+	for _, tc := range []struct {
+		kinds []string
+		total int
+		first string
+	}{
+		{nil, 2, album.ID},
+		{[]string{"track"}, 1, track.ID},
+		{[]string{"expression", "track"}, 2, x.ID},
+	} {
+		sh := Shelf{Query: ShelfQuery{Kinds: tc.kinds}, Sort: "title"}
+		got, err := f.s.getOrEvalShelf(ctx, "test", sh, 1, false)
+		if err != nil || got.total != tc.total || len(got.items) != 1 || got.items[0].ID != tc.first {
+			t.Fatalf("kinds=%v total=%d items=%v err=%v", tc.kinds, got.total, got.items, err)
+		}
+	}
+}
+
+func TestAlbumShelfMigrationPreservesOverrides(t *testing.T) {
+	f := newFixture(t)
+	sql, err := migrations.FS.ReadFile("000053_album_shelf.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := `{"vocab_terms":{"creation_form":["song","single","ep","original_album","doujin_album","soundtrack","compilation_album","music_video","music"]}}`
+	seed, _ := json.Marshal(shelfSeeds()[0].Query)
+	custom := `{"tags":["live"],"vocab_terms":{"creation_form":["song"]}}`
+	for _, tc := range []struct{ before, want string }{{previous, string(seed)}, {custom, custom}} {
+		if _, err := f.s.DB.Exec("UPDATE catalog.shelves SET query=$1 WHERE slug='music'", tc.before); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.s.DB.Exec(string(sql)); err != nil {
+			t.Fatal(err)
+		}
+		var ok bool
+		if err := f.s.DB.QueryRow("SELECT query=$1::jsonb FROM catalog.shelves WHERE slug='music'", tc.want).Scan(&ok); err != nil || !ok {
+			t.Fatalf("music migration before=%s err=%v", tc.before, err)
+		}
 	}
 }
 

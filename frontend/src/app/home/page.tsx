@@ -22,7 +22,6 @@ import {
   EMPTY_PREFERENCES,
   iconFor,
   normalizePreferences,
-  shelfCoverRatio,
   shelfExploreParam,
   shelfPreview,
   shelfTitle,
@@ -172,7 +171,7 @@ export default function HomePage() {
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => {
       const width = entry.contentRect.width;
-      setMeasuredColumns(width < 310 ? 2 : Math.min(6, Math.max(3, Math.floor(width / 160))));
+      setMeasuredColumns(width < 310 ? 2 : Math.min(7, Math.max(3, Math.floor(width / 152))));
     });
     observer.observe(feedRef.current!);
     return () => observer.disconnect();
@@ -253,11 +252,11 @@ export default function HomePage() {
   const showSkeleton = loading && sections.length === 0;
 
   return (
-    <div className="min-h-screen flex flex-col text-text-strong relative overflow-clip ">
+    <div className="min-h-screen flex flex-col text-text-strong relative overflow-clip">
 
       <Navbar />
 
-      <PageShell spacing="none" contentClassName="space-y-6 sm:space-y-8">
+      <PageShell className="bg-background/60" spacing="none" contentClassName="space-y-4 sm:space-y-5">
         <div ref={feedRef} className="space-y-4">
           <div className={user ? "flex flex-wrap items-center justify-between gap-3" : "sr-only"}>
             <h1 className="font-display text-xl font-bold tracking-tight">{t(user ? "home.recommended" : "navigation.home")}</h1>
@@ -273,7 +272,7 @@ export default function HomePage() {
             )}
           </div>
           {visibleSections.length > 1 && (
-            <nav aria-label={t("home.sections")} className="grid grid-cols-3 md:grid-cols-[repeat(auto-fit,minmax(110px,1fr))] gap-1 rounded-xl bg-surface/80 border border-line-subtle p-1">
+            <nav aria-label={t("home.sections")} className="grid grid-cols-3 md:grid-cols-[repeat(auto-fit,minmax(110px,1fr))] gap-1 border-b border-line pb-2">
               {visibleSections.map(({ shelf }) => {
                 const Icon = iconFor(shelf);
                 const title = shelfTitle(shelf, locale);
@@ -331,9 +330,6 @@ export default function HomePage() {
             const preview = shelfPreview(items, columns);
             const canExpand = preview.length < items.length;
             const open = canExpand && expanded[shelf.slug] === true;
-            const ratio = open ? undefined : shelfCoverRatio(items);
-            // 少量条目保留至少四个桌面列位，防止单张封面撑满整页。
-            const previewColumns = Math.min(columns, Math.max(4, preview.length));
             const gridId = `shelf-items-${shelf.slug}`;
             const mixedKinds = items.some((item) => item.kind !== items[0].kind);
             const cards = (open ? items : preview).map((item) => (
@@ -341,7 +337,7 @@ export default function HomePage() {
                 key={item.id}
                 id={item.id}
                 kind={item.kind}
-                badgeLabel={open || mixedKinds ? badgeFor(item.kind, kinds, locale, tr) : undefined}
+                badgeLabel={mixedKinds || item.kind !== "work" ? badgeFor(item.kind, kinds, locale, tr) : undefined}
                 title={pickRecordTitle(locale, item.translations, item.title, {
                   order: titleOrder,
                   originalLanguage: item.original_language,
@@ -349,12 +345,12 @@ export default function HomePage() {
                 baseTitle={item.title}
                 tags={getEntityTagLabels(definitions, item.kind, item.attributes, locale)}
                 pictureUrl={displayCover(item).url}
-                previewRatio={ratio}
+                compact
                 isAdult={isAdultEntity(item)}
               />
             ));
             return (
-              <section key={shelf.slug} id={`shelf-${shelf.slug}`} aria-labelledby={`shelf-title-${shelf.slug}`} className="scroll-mt-[calc(var(--mf-header-h)+1rem)] space-y-3">
+              <section key={shelf.slug} id={`shelf-${shelf.slug}`} aria-labelledby={`shelf-title-${shelf.slug}`} className="scroll-mt-[calc(var(--mf-header-h)+1rem)] space-y-2">
                 <SectionTitle
                   id={`shelf-title-${shelf.slug}`}
                   variant="shelf"
@@ -363,7 +359,7 @@ export default function HomePage() {
                       {canExpand && (
                         <button type="button" aria-expanded={open} aria-controls={gridId}
                           onClick={() => setExpanded((prev) => ({ ...prev, [shelf.slug]: !open }))}
-                          className="mf-focus inline-flex items-center gap-1 min-h-11 sm:min-h-9 px-2 rounded-lg text-xs text-text-body hover:text-primary hover:bg-primary/10 cursor-pointer">
+                          className="mf-focus inline-flex items-center gap-1 min-h-11 sm:min-h-9 px-2 rounded-lg text-sm text-text-body hover:text-primary hover:bg-primary/10 cursor-pointer">
                           {t(open ? "common.collapse" : "common.expand")}
                           <ChevronDown className={`size-4 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
                         </button>
@@ -384,15 +380,7 @@ export default function HomePage() {
                   </span>
                 </SectionTitle>
 
-                <div id={gridId}>
-                  {open ? (
-                    <EntityCardGrid className="grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))]">{cards}</EntityCardGrid>
-                  ) : (
-                    <div className="grid gap-3 sm:gap-4" style={{ gridTemplateColumns: `repeat(${previewColumns}, minmax(0,1fr))` }}>
-                      {cards}
-                    </div>
-                  )}
-                </div>
+                <EntityCardGrid id={gridId} columns={columns} compact>{cards}</EntityCardGrid>
               </section>
             );
           })
@@ -406,6 +394,7 @@ export default function HomePage() {
         templates={templates}
         feedSections={sections}
         defs={definitions}
+        kinds={kinds}
         saving={saving}
         loadFailed={prefsLoadFailed}
         error={saveError}
@@ -432,7 +421,7 @@ export default function HomePage() {
   );
 }
 
-// 展开或混合类型时显示实体类型角标。业务类型仍由卡片正文中的动态标签呈现。
+// 非作品或混合类型时显示实体类型角标。业务类型仍由卡片正文中的动态标签呈现。
 function badgeFor(
   kind: string,
   kinds: KindMap | null,

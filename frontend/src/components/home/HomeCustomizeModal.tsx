@@ -15,7 +15,7 @@ import {
 import { useI18n } from "@/i18n/I18nProvider";
 import { ConfirmDialog } from "@/components/oauth/ConfirmDialog";
 import { Modal } from "@/components/ui/Modal";
-import type { DynamicDefinitions } from "@/lib/definitions";
+import type { DynamicDefinitions, KindMap } from "@/lib/definitions";
 import { SectionRuleEditor } from "@/components/home/SectionRuleEditor";
 import {
   buildRows,
@@ -44,6 +44,7 @@ type Props = {
   templates: ShelfLike[];
   feedSections: FeedLike[];
   defs: DynamicDefinitions | null;
+  kinds: KindMap;
   saving: boolean;
   loadFailed: boolean;
   error: string;
@@ -59,6 +60,7 @@ export function HomeCustomizeModal({
   templates,
   feedSections,
   defs,
+  kinds,
   saving,
   loadFailed,
   error,
@@ -277,7 +279,7 @@ export function HomeCustomizeModal({
           ) : (
             rows.map((row, index) => {
               const Icon = iconFor(row);
-              const rule = describeRule(row.query, defs, locale);
+              const rule = describeRule(row.query, defs, locale, kinds);
               const isOpen = expanded === index;
               const count = counts.get(row.slug);
               return (
@@ -380,7 +382,7 @@ export function HomeCustomizeModal({
                   </div>
                   {isOpen && (
                     <div className="px-3 py-3 border-t border-emphasis/[0.08]">
-                      <SectionRuleEditor row={row} defs={defs} onChange={(patch) => patchRow(index, patch)} />
+                      <SectionRuleEditor row={row} defs={defs} kinds={kinds} onChange={(patch) => patchRow(index, patch)} />
                     </div>
                   )}
                 </div>

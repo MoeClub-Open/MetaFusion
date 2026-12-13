@@ -53,6 +53,8 @@ IMAGE_TAG=sha-<short-sha> deploy/deploy.sh pull
 
 ## 验收与回退
 
+053 将目录契约升至 53，仅替换与 045 默认查询完全一致的音乐分区规则。已有自定义条件、名称、顺序、启用状态和个人偏好都保留。先停旧版目录服务和 worker，执行迁移后启动匹配的服务，再启用新版分区编辑器。旧版严格解码不接受 `query.kinds`，回退时需使用升级前备份和匹配版本。验收时分别核对匿名音乐区和个人多类型分区的规则、条目与总量。
+
 - `/api/version` 的完整 SHA、容器 `Config.Image` 与清单一致，版本锁无未解释的缺席项。
 - 账本无 PENDING、DIRTY、MODIFIED 或未验证摘要；definitions ETag、规则及人工配置符合预期，受影响旧行和修订指纹保持。
 - 各服务 `/ready` 就绪，在主仓执行 `GATEWAY=https://<host> bash scripts/cutover-check.sh` 验证标记头与归属（替换为实际网关地址）。宿主未发布业务端口时，设置 `AUTH_URL`、`COMMUNITY_URL`、`STORAGE_URL`、`CATALOG_URL` 为实际容器网络地址。未设 `GATEWAY` 时只检查直连，不验证分流。

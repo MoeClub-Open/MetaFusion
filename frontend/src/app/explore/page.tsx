@@ -52,8 +52,6 @@ import { languageLabel, searchLanguages } from "@/lib/languages";
 // 关键词搜索的「全部」只返回独立条目；同一作品的表达与收录位置在详情页展开。
 const SEARCH_DEFAULT_KINDS = "work,release,agent,collection,event";
 const EXPLORE_KIND_ORDER = ["work", "content_unit", "expression", "release", "medium", "track", "agent", "collection", "event"];
-/** FRBR 内部层级标签（内容单元/内容表达/载体/曲目）：仅编辑者侧栏可见。 */
-const FRBR_INTERNAL_KINDS = new Set(["content_unit", "expression", "medium", "track"]);
 
 /** 列表项：图片结构复用 lib/cover 的 CoverBearing（首张即封面只在那一处定义）。 */
 interface EntityItem extends CoverBearing {
@@ -99,6 +97,8 @@ function ExploreInner() {
   const titleOrder = useTitleDisplayOrder();
 
   const currentKind = searchParams.get("kind") || "all";
+  // 分区可携带多个实体种类。侧栏单选会显式替换这组条件。
+  const currentKinds = currentKind === "all" ? searchParams.getAll("kinds").join(",") : "";
   const currentQ = searchParams.get("q") || "";
   const [searchInput, setSearchInput] = useState(currentQ);
   useEffect(() => {
@@ -247,7 +247,7 @@ function ExploreInner() {
     setLoadError("");
     const params = new URLSearchParams();
     if (currentKind !== "all") params.set("kind", currentKind);
-    else if (currentQ) params.set("kinds", SEARCH_DEFAULT_KINDS);
+    else if (currentKinds || currentQ) params.set("kinds", currentKinds || SEARCH_DEFAULT_KINDS);
     // 深链/手改 URL 带来的超长 q 也先截断，避免请求直接 400。
     if (currentQ) params.set("q", clampSearchQuery(currentQ));
     currentTags.forEach((tag) => params.append("tags", tag));
@@ -315,6 +315,7 @@ function ExploreInner() {
     return () => { alive = false; };
   }, [
     currentKind,
+    currentKinds,
     currentQ,
     currentTags,
     currentTagsMode,
@@ -386,6 +387,7 @@ function ExploreInner() {
 
   const selectKind = (code: string) => {
     const next = new URLSearchParams(searchParams.toString());
+    next.delete("kinds");
     if (code) next.set("kind", code);
     else next.delete("kind");
     if (currentField) {
@@ -510,7 +512,7 @@ function ExploreInner() {
     return val;
   };
 
-  // 实体类型（八骨架 kind）显示名：服务端 definitions 的 kinds 优先，前端字典兜底。
+  // 实体类型（九种骨架）显示名：服务端 definitions 的 kinds 优先，前端字典兜底。
   // 左栏筛选与卡片角标都用它——"分类"不在这里，分类由货架承担。
   const kindLabel = (id: string) => getKindName(kinds, id, locale, tr("catalog.kind." + id, id));
 
@@ -521,6 +523,8 @@ function ExploreInner() {
   }
   if (currentKind !== "all") {
     appliedFilters.push({ id: "kind", label: kindLabel(currentKind), remove: () => selectKind("") });
+  } else if (currentKinds) {
+    appliedFilters.push({ id: "kinds", label: currentKinds.split(",").map(kindLabel).join(" · "), remove: () => selectKind("") });
   }
   if (currentField && activeFieldValues.length > 0) {
     const fieldLabel = getFieldName(definitions, currentField, locale);
@@ -565,6 +569,7 @@ function ExploreInner() {
     for (const key of [
       "q",
       "kind",
+      "kinds",
       "status",
       "field",
       "value",
@@ -589,7 +594,6 @@ function ExploreInner() {
     () =>
       Object.keys(kinds || {})
         .filter((code) => kinds[code]?.enabled !== false)
-        .filter((code) => isEditor || !FRBR_INTERNAL_KINDS.has(code) || code === currentKind)
         .sort((a, b) => {
           const rank = (code: string) => {
             const index = EXPLORE_KIND_ORDER.indexOf(code);
@@ -597,7 +601,7 @@ function ExploreInner() {
           };
           return rank(a) - rank(b) || getKindName(kinds, a, locale).localeCompare(getKindName(kinds, b, locale));
         }),
-    [kinds, locale, isEditor, currentKind],
+    [kinds, locale],
   );
 
   // 面板条目 =「全部」+ 各启用种类；名称走 definitions 多语言名（helper 缺失时才回退前端字典）。
@@ -692,6 +696,7 @@ function ExploreInner() {
   const listKey = [
     viewMode,
     currentKind,
+    currentKinds,
     currentQ,
     currentField,
     activeFieldValues.join(","),
@@ -708,6 +713,7 @@ function ExploreInner() {
   const suggestParams = useMemo(() => {
     const sp = new URLSearchParams();
     if (currentKind !== "all") sp.set("kind", currentKind);
+    else if (currentKinds) sp.set("kinds", currentKinds);
     currentTags.forEach((tag) => sp.append("tags", tag));
     if (currentTagsMode !== "any") sp.set("tags_mode", currentTagsMode);
     if (currentOriginalLanguage) sp.set("original_language", currentOriginalLanguage);
@@ -720,6 +726,7 @@ function ExploreInner() {
     return sp.toString();
   }, [
     currentKind,
+    currentKinds,
     currentTags,
     currentTagsMode,
     currentOriginalLanguage,
@@ -770,7 +777,7 @@ function ExploreInner() {
                 className="p-2 flex gap-1.5 overflow-x-auto lg:flex-col lg:gap-0.5 lg:overflow-x-visible"
               >
                 {kindEntries.map(({ code, label }) => {
-                  const active = currentKind === (code || "all");
+                  const active = currentKinds ? currentKinds.split(",").includes(code) : currentKind === (code || "all");
                   const count = kindCounts[code || "all"];
                   const KindIcon = kindIcon(code);
                   return (

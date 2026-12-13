@@ -5,14 +5,14 @@ import { Layers, Plus, Eye, Edit2, Trash2 } from "lucide-react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { DynamicNamesEditor, MultilingualBadges, missingRequiredLocales } from "@/components/common/DynamicNamesEditor";
 import { Modal } from "@/components/ui/Modal";
-import { fetchDefinitions } from "@/lib/definitions";
-import type { DynamicDefinitions } from "@/lib/definitions";
+import { useDefinitions } from "@/lib/definitions";
+import { ShelfKindPicker } from "@/components/home/ShelfKindPicker";
 import { localizeCatalogError } from "@/lib/catalogErrors";
 import { UI_LOCALE_CODES } from "@/lib/languages";
 import { ConfirmDialog } from "@/components/oauth/ConfirmDialog";
 import { Select } from "@/components/ui/Select";
 // 货架查询形状只有一份定义（lib/homeSections.ts）：首页自定义与后台货架页共用同一种查询。
-import type { ShelfQuery } from "@/lib/homeSections";
+import { describeRule, type ShelfQuery } from "@/lib/homeSections";
 
 export interface ShelfItem {
   id: number;
@@ -39,24 +39,10 @@ function emptyShelf(count: number): Partial<ShelfItem> {
   };
 }
 
-function describeRule(shelf: ShelfItem): string[] {
-  const q = shelf.query || {};
-  const parts: string[] = [];
-  (q.tags || []).forEach((x) => parts.push(`tag:${x}`));
-  Object.entries(q.fields || {}).forEach(([k, vs]) =>
-    (vs || []).forEach((v) => parts.push(`${k}=${v}`)),
-  );
-  Object.entries(q.vocab_terms || {}).forEach(([k, vs]) =>
-    (vs || []).forEach((v) => parts.push(`${k}:${v}`)),
-  );
-  (q.relations || []).forEach((x) => parts.push(`rel:${x}`));
-  return parts;
-}
-
 export function ShelvesTab() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [items, setItems] = useState<ShelfItem[]>([]);
-  const [defs, setDefs] = useState<DynamicDefinitions | null>(null);
+  const { definitions: defs, kinds } = useDefinitions();
   const [tagOptions, setTagOptions] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -92,7 +78,6 @@ export function ShelvesTab() {
 
   useEffect(() => {
     loadData();
-    fetchDefinitions().then((d) => setDefs(d)).catch(() => {});
     fetch("/api/catalog/tags?limit=500", { credentials: "same-origin" })
       .then((r) => r.ok ? r.json() : Promise.reject(new Error(String(r.status))))
       .then((data) => setTagOptions((data.items || []).map((item: { name: string }) => item.name)))
@@ -120,6 +105,7 @@ export function ShelvesTab() {
       ...shelf,
       names,
       query: {
+        kinds: [...(shelf.query?.kinds || [])],
         tags: [...(shelf.query?.tags || [])],
         fields: { ...(shelf.query?.fields || {}) },
         vocab_terms: { ...(shelf.query?.vocab_terms || {}) },
@@ -149,6 +135,7 @@ export function ShelvesTab() {
       slug: form.slug.trim().toLowerCase(),
       names,
       query: {
+        kinds: form.query?.kinds || [],
         tags: form.query?.tags || [],
         fields: form.query?.fields || {},
         vocab_terms: form.query?.vocab_terms || {},
@@ -298,7 +285,7 @@ export function ShelvesTab() {
               </tr>
             ) : (
               items.map((shelf) => {
-                const rule = describeRule(shelf);
+                const rule = describeRule(shelf.query, defs, locale, kinds);
                 return (
                   <tr key={shelf.id} className="hover:bg-surfaceSubtle">
                     <td className="py-3 px-4 font-mono text-success-soft font-bold">{shelf.slug}</td>
@@ -394,6 +381,8 @@ export function ShelvesTab() {
             onChange={(names) => setForm({ ...form, names })}
             required
           />
+
+          <ShelfKindPicker query={q} kinds={kinds} defs={defs} onChange={(kinds) => setForm({ ...form, query: { ...q, kinds } })} />
 
           <div className="p-3 rounded-xl bg-surfaceSubtle border border-line-subtle space-y-3">
             <div className="font-mono text-xs font-bold text-text-body">
