@@ -1,7 +1,7 @@
 import { fetchApi } from "./client";
 import { canonicalDetailPath } from "../entityRoutes";
 import { resolveLocalizedName } from "../localizedNames";
-import type { Source } from "@/components/catalog/api";
+import { saveWorkspaceChanges, type CollaborationPage, type Workspace } from "./collaboration";
 
 export interface Tag {
   id: number;
@@ -51,25 +51,41 @@ export interface GraphLink {
   is_hierarchical?: boolean;
 }
 
-// 合并走实体生命周期端点：POST /catalog/entities/:id/lifecycle（action=merge 语义由
-// target_id 表达，服务端把 source 并入 target 并改写引用）。
-export async function mergeEntities(payload: {
-  source_id: string;
-  target_id: string;
-  merge_note: string;
-  /** 用户填写的外部链接或出版物凭据。 */
-  sources: Source[];
-}): Promise<{ message: string; target_id: string }> {
-  const note = (payload.merge_note || "").trim();
-  const source = await fetchApi<{ version: number }>(`/catalog/entities/${payload.source_id}`);
-  await fetchApi(`/catalog/entities/${payload.source_id}/lifecycle`, {
-    method: "POST",
-    body: JSON.stringify({
-      expected_version: source.version,
-      target_id: payload.target_id,
-      edit_note: note,
-      sources: payload.sources,
-    }),
+export type LifecycleAction = "delete" | "restore" | "merge";
+export interface LifecycleImpactItem {
+  target: "entity" | "relation";
+  id: string;
+  version: number;
+  kind: string;
+  title: string;
+  action: "delete" | "restore" | "rewrite" | "target" | "block" | "detach";
+}
+export interface LifecycleImpact extends CollaborationPage<LifecycleImpactItem> {
+  entity_id: string;
+  version: number;
+  action: LifecycleAction;
+  target_id?: string;
+  fingerprint: string;
+  blocked: boolean;
+}
+
+export function previewLifecycle(id: string, action: LifecycleAction, targetId: string, offset: number, signal?: AbortSignal) {
+  if (action === "merge" && !targetId) throw new Error("invalid_merge_target");
+  const query = new URLSearchParams({ action, limit: "50", offset: String(offset) });
+  if (action === "merge") query.set("target_id", targetId);
+  return fetchApi<LifecycleImpact>(`/catalog/entities/${encodeURIComponent(id)}/lifecycle-impact?${query}`, { signal, cache: "no-store" });
+}
+
+// 使用用户看到的整份影响预览和副本版本。保存时不重新取版本覆盖并发冲突。
+export async function stageLifecycle(workspace: Pick<Workspace, "id" | "version">, impact: LifecycleImpact) {
+  if (impact.blocked || !impact.fingerprint) throw new Error("invalid_state");
+  if (impact.action === "merge" && !impact.target_id) throw new Error("invalid_merge_target");
+  return saveWorkspaceChanges(workspace.id, {
+    expected_version: workspace.version,
+    operations: [{
+      target: "entity", action: impact.action, id: impact.entity_id,
+      target_id: impact.action === "merge" ? impact.target_id : undefined,
+      expected_version: impact.version, impact_fingerprint: impact.fingerprint,
+    }],
   });
-  return { message: "merged", target_id: payload.target_id };
 }

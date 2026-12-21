@@ -6,7 +6,8 @@ import { Button, Checkbox, Segmented, Typography } from "antd";
 import { ArrowUpRight, GitMerge, Pencil } from "lucide-react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { useAuth } from "@/lib/authContext";
-import { canEditEntity } from "@/lib/permissions";
+import { can, canEditEntity, CATALOG_ENTITY_MERGE } from "@/lib/permissions";
+import { EntityLifecycleActions } from "@/components/editor/EntityLifecycle";
 import { getFieldName, getKindName, resolveLocalizedName, useDefinitions } from "@/lib/definitions";
 import { isCompatibleMergeTarget } from "@/lib/mergeTarget";
 import { safeExternalAuthorityURL } from "@/lib/externalAuthorityURL";
@@ -29,7 +30,7 @@ export function InventoryInspector({ records, known, onMerge }: InspectorProps) 
   const [left, right] = records;
   const compare = Boolean(right);
   const active = left.state === "active";
-  const canMerge = active && (!compare || isCompatibleMergeTarget(left, right));
+  const canMerge = can(user, CATALOG_ENTITY_MERGE) && active && (!compare || isCompatibleMergeTarget(left, right));
   const reference = (id: string) => {
     const name = known.get(id)?.title;
     return <Link className="text-primary hover:underline" prefetch={false}
@@ -133,8 +134,11 @@ export function InventoryInspector({ records, known, onMerge }: InspectorProps) 
         {cells.map((cell, i) => <div className="min-w-0 break-words text-text-strong" key={records[i].id}>{cell}</div>)}
       </div>)}
     </div>}
-    {canMerge && <Button icon={<GitMerge size={14} />} onClick={() => onMerge(left.id, right?.id)}>
-      {compare ? t("admin.browser.mergePair") : t("admin.entities.merge")}
-    </Button>}
+    <div className="flex flex-wrap items-center gap-2">
+      {!compare && <EntityLifecycleActions source={left} hideMerge />}
+      {canMerge && <Button icon={<GitMerge size={14} />} onClick={() => onMerge(left.id, right?.id)}>
+        {compare ? t("admin.browser.mergePair") : t("admin.entities.merge")}
+      </Button>}
+    </div>
   </div>;
 }

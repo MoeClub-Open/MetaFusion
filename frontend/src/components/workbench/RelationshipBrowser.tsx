@@ -10,7 +10,7 @@ import { useTitleDisplayOrder } from "@/hooks/useTitleDisplayOrder";
 import { useI18n } from "@/i18n/I18nProvider";
 import { fetchApi } from "@/lib/api";
 import { useAuth } from "@/lib/authContext";
-import { can, canEditEntity, CATALOG_RELATION_EDIT } from "@/lib/permissions";
+import { canEditEntity, canUseRelationEditor } from "@/lib/permissions";
 import { getFieldName, getKindName, getRelationName, resolveKindOptions, useDefinitions } from "@/lib/definitions";
 import {
   edgeEditor, endpointHint, linksPath, navigateTrail, PAGE_LENGTH, startTrail,
@@ -175,7 +175,8 @@ function LinkNavigator({ subjectId, subjectLabel }: BrowserProps) {
   const categoryName = (code: string) => code === "reference" ? t("relationView.reference") : t(`catalog.relationshipClass.${code}`);
   const expand = (row: DeskEdge) => {
     const target = edgeEditor(row);
-    const editable = canEditEntity(user, data?.entities[target.id]) && (row.class !== "semantic" || can(user, CATALOG_RELATION_EDIT));
+    const subject = data?.entities[target.id];
+    const editable = row.class === "semantic" ? canUseRelationEditor(user, subject) : canEditEntity(user, subject);
     return <div className="space-y-2 text-xs">
       <div className="flex flex-wrap items-center gap-2">
         <code className="break-all">{row.rule_code}</code>
@@ -197,7 +198,7 @@ function LinkNavigator({ subjectId, subjectLabel }: BrowserProps) {
           {label(id)} <ArrowUpRight className="inline size-3" aria-hidden />
         </Link>)}
         {editable && <Link prefetch={false} target="_blank" rel="noopener noreferrer" href={target.href} className="font-medium text-primary hover:underline">
-          {t("catalog.edit")} · {label(target.id)} · {t(target.section === "attributes" ? "catalog.attributes" : target.section === "relations" ? "editor.section.relations" : "catalog.structure")}
+          {t(row.class === "semantic" ? "admin.entities.open" : "catalog.edit")} · {label(target.id)} · {t(target.section === "attributes" ? "catalog.attributes" : target.section === "relations" ? "editor.section.relations" : "catalog.structure")}
         </Link>}
       </div>
     </div>;

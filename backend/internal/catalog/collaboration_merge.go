@@ -88,6 +88,13 @@ func mergeWorkspaceObject(o WorkspaceObject, current json.RawMessage, version in
 	conflict := func(kind string) []WorkspaceConflict {
 		return []WorkspaceConflict{{Target: o.Target, ID: o.ID, BaseVersion: o.BaseVersion, CurrentVersion: version, Pointer: "", Base: decodePointerValue(o.Base, !rawNull(o.Base)), Current: decodePointerValue(current, !rawNull(current)), Proposed: decodePointerValue(o.Committed, !rawNull(o.Committed)), BasePresent: !rawNull(o.Base), CurrentPresent: !rawNull(current), ProposedPresent: !rawNull(o.Committed), Remove: rawNull(o.Committed), Kind: kind}}
 	}
+	// 生命周期请求绑定完整快照，不能对它做逐字段自动合并或冲突覆盖。
+	if m := lifecycleOf(o.Committed); m != nil {
+		if m.ExpectedVersion != version || rawNull(current) {
+			return nil, nil, errVersionConflict
+		}
+		return o.Committed, nil, nil
+	}
 	if workspaceSameFact(o.Base, o.Committed, o.Target) {
 		return current, nil, nil
 	}
@@ -107,7 +114,9 @@ func mergeWorkspaceObject(o WorkspaceObject, current json.RawMessage, version in
 		if rawNull(current) {
 			return nil, nil, nil
 		}
-		if workspaceSameFact(o.Base, current, o.Target) {
+		// 关系可能已删除后按原 ID 恢复。即使内容相同，也要用三方冲突让用户核对新版本。
+		sameVersion := o.Target != "relation" || o.BaseVersion == 0 || version == o.BaseVersion
+		if sameVersion && workspaceSameFact(o.Base, current, o.Target) {
 			return nil, nil, nil
 		}
 		return current, conflict("delete_modified"), nil
@@ -155,7 +164,10 @@ func workspaceMergePlan(ctx context.Context, tx *sql.Tx, w Workspace, u User, re
 	for _, o := range w.Objects {
 		snap := mainByObj[workspaceObjectKey(o.Target, o.ID)]
 		current, version := snap.Document, snap.Version
-		if o.Target == "entity" && rawNull(current) && version > 0 && !rawNull(o.Committed) && u.Can(PermissionLifecycleManage) {
+		if m := lifecycleOf(o.Committed); m != nil && !u.Can(lifecyclePermission(m.Action)) {
+			return nil, errForbidden
+		}
+		if o.Target == "entity" && rawNull(current) && version > 0 && !rawNull(o.Committed) && u.Can(PermissionEntityRestore) {
 			var base Entity
 			_ = json.Unmarshal(o.Base, &base)
 			if base.State == "deleted" && snap.DeletedEntity != nil && snap.DeletedEntity.State == "deleted" {
@@ -182,7 +194,7 @@ func workspaceMergePlan(ctx context.Context, tx *sql.Tx, w Workspace, u User, re
 					merged = nil
 				} else {
 					if rawNull(current) && version > 0 {
-						return nil, fmt.Errorf("use_lifecycle_endpoint")
+						return nil, errInvalidState
 					}
 					merged = r.Value
 					if !rawNull(current) {
@@ -227,6 +239,12 @@ func commitContributesToObject(c CollaborationCommit, p workspaceMergeObject) bo
 	}
 	for _, co := range c.Changes {
 		if co.Target != p.Object.Target || co.ID != p.Object.ID {
+			continue
+		}
+		if m := lifecycleOf(p.Merged); m != nil {
+			if equalDocument(co.After, p.Merged) {
+				return true
+			}
 			continue
 		}
 		if rawNull(co.Before) && !rawNull(co.After) && !rawNull(p.Merged) {
@@ -332,9 +350,16 @@ func workspacePlanOrder(plan []workspaceMergeObject) ([]workspaceMergeObject, er
 	return out, nil
 }
 func (s *Store) applyWorkspacePlan(ctx context.Context, tx *sql.Tx, w Workspace, plan []workspaceMergeObject, commits []CollaborationCommit, u User) error {
+	// 必须在本次事务的任何事实写入前统一复核，允许同一副本先补全合并目标、显式删除重复关系。
+	if err := validateLifecyclePlan(ctx, tx, plan, u); err != nil {
+		return err
+	}
 	plannedEntities := map[string]Entity{}
 	for _, p := range plan {
 		if p.Object.Target == "entity" && !rawNull(p.Merged) {
+			if m := lifecycleOf(p.Merged); m != nil && m.Action != "restore" {
+				continue
+			}
 			var e Entity
 			if err := json.Unmarshal(p.Merged, &e); err != nil {
 				return err
@@ -425,6 +450,8 @@ func (s *Store) applyWorkspacePlan(ctx context.Context, tx *sql.Tx, w Workspace,
 	if err != nil {
 		return err
 	}
+	// 关系和普通编辑先执行，生命周期操作在同一个可串行化事务的最后执行。
+	sort.SliceStable(plan, func(i, j int) bool { return lifecycleOf(plan[i].Merged) == nil && lifecycleOf(plan[j].Merged) != nil })
 	commitsByObj := make(map[string][]CollaborationCommit, len(changedSet))
 	for _, c := range commits {
 		if c.Kind != "edit" {
@@ -445,8 +472,9 @@ func (s *Store) applyWorkspacePlan(ctx context.Context, tx *sql.Tx, w Workspace,
 		if !changedSet[key] {
 			continue
 		}
-		if !u.Can(PermissionReviewManage) {
-			if p.Object.Target == "relation" && !u.Can(PermissionRelationEdit) {
+		marker := lifecycleOf(p.Merged)
+		if marker == nil && !u.Can(PermissionReviewManage) {
+			if p.Object.Target == "relation" && !rawNull(p.Merged) && !u.Can(PermissionRelationEdit) {
 				return errForbidden
 			}
 			if p.Object.Target == "entity" {
@@ -497,35 +525,41 @@ func (s *Store) applyWorkspacePlan(ctx context.Context, tx *sql.Tx, w Workspace,
 		if _, err = tx.ExecContext(ctx, `SELECT set_config('metafusion.commit_id',$1,true)`, origin.ID); err != nil {
 			return err
 		}
-		if p.Object.Target == "entity" {
-			if rawNull(p.Merged) {
-				if _, err = s.lifecycleTx(writeCtx, tx, p.Object.ID, LifecycleEdit{ExpectedVersion: p.CurrentVersion, EditNote: origin.Message}, u); err != nil {
-					return err
-				}
+		if marker != nil {
+			if marker.Action == "restore" {
+				err = s.restoreLifecycleTx(writeCtx, tx, p.Object.ID, p.CurrentVersion, u, origin.Message, marker.Sources)
 			} else {
-				var previous Entity
-				_ = json.Unmarshal(p.Current, &previous)
-				if previous.State == "deleted" {
-					writeCtx = context.WithValue(writeCtx, versionRestoreKey{}, true)
+				if len(changedSet) > 1 {
+					if err = checkLifecycleOverlap(ctx, tx, p.Object.ID, marker, u); err != nil {
+						return err
+					}
 				}
-				var e Entity
-				if err = json.Unmarshal(p.Merged, &e); err != nil {
-					return err
-				}
-				input := Edit{Entity: e, ExpectedVersion: p.CurrentVersion, EditNote: origin.Message, definitions: &defs, identityLocksHeld: true}
-				if rawNull(p.Current) {
-					input.Entity.ID = ""
-					input.Entity.Version = 0
-					input.Entity.State = ""
-					input.Entity.ReviewStatus = ""
-					input.Entity.CreatedBy = ""
-					input.Entity.RedirectID = ""
-					input.createID = p.Object.ID
-					input.ExpectedVersion = 0
-				}
-				if _, err = s.saveEntityTx(writeCtx, tx, input, actor); err != nil {
-					return err
-				}
+				_, err = s.lifecycleTx(writeCtx, tx, p.Object.ID, LifecycleEdit{ExpectedVersion: p.CurrentVersion, EditNote: origin.Message, TargetID: marker.TargetID, Sources: marker.Sources}, u)
+			}
+			if err != nil {
+				return err
+			}
+		} else if p.Object.Target == "entity" {
+			if rawNull(p.Merged) {
+				return errInvalidState
+			}
+			var e Entity
+			if err = json.Unmarshal(p.Merged, &e); err != nil {
+				return err
+			}
+			input := Edit{Entity: e, ExpectedVersion: p.CurrentVersion, EditNote: origin.Message, definitions: &defs, identityLocksHeld: true}
+			if rawNull(p.Current) {
+				input.Entity.ID = ""
+				input.Entity.Version = 0
+				input.Entity.State = ""
+				input.Entity.ReviewStatus = ""
+				input.Entity.CreatedBy = ""
+				input.Entity.RedirectID = ""
+				input.createID = p.Object.ID
+				input.ExpectedVersion = 0
+			}
+			if _, err = s.saveEntityTx(writeCtx, tx, input, actor); err != nil {
+				return err
 			}
 		} else if rawNull(p.Merged) {
 			if err = s.deleteRelationTx(writeCtx, tx, p.Object.ID, p.CurrentVersion, origin.Message, nil, actor); err != nil {
@@ -598,8 +632,16 @@ func (s *Store) mergeWorkspaceTx(ctx context.Context, tx *sql.Tx, w Workspace, p
 	}
 	changedObjs := make([]WorkspaceObject, 0)
 	changedKey := make(map[string]bool)
+	// 级联删除与合并可能更新副本内未直接编辑的引用对象。
+	refreshAll := false
 	for _, p := range plan {
-		if !workspaceSameFact(p.Current, p.Merged, p.Object.Target) {
+		if lifecycleOf(p.Merged) != nil {
+			refreshAll = true
+			break
+		}
+	}
+	for _, p := range plan {
+		if refreshAll || !workspaceSameFact(p.Current, p.Merged, p.Object.Target) {
 			changedObjs = append(changedObjs, p.Object)
 			changedKey[workspaceObjectKey(p.Object.Target, p.Object.ID)] = true
 		}
@@ -633,10 +675,14 @@ func (s *Store) mergeWorkspaceTx(ctx context.Context, tx *sql.Tx, w Workspace, p
 		return out, err
 	}
 	if pr != nil {
-		if _, err = tx.ExecContext(ctx, `UPDATE catalog.pull_requests SET status='merged',merged_at=$2,merged_by=$3,version=version+1,updated_at=now() WHERE id=$1`, pr.ID, now, u.ID); err != nil {
+		// 已锁定并授权的 PR 在退役后可能不再公开。直接返回本次合入结果，不能以公开读取作为事务成功条件。
+		p := *pr
+		err = tx.QueryRowContext(ctx, `UPDATE catalog.pull_requests SET status='merged',merged_at=$2,merged_by=$3,version=version+1,updated_at=now() WHERE id=$1
+			RETURNING status,merged_at,merged_by,version,updated_at`, pr.ID, now, u.ID).Scan(&p.Status, &p.MergedAt, &p.MergedBy, &p.Version, &p.UpdatedAt)
+		if err != nil {
 			return out, err
 		}
-		p, err := pullRequestFrom(ctx, tx, pr.ID, u, false)
+		p, err = loadPullRequestChanges(ctx, tx, p, u)
 		if err != nil {
 			return out, err
 		}
@@ -731,6 +777,9 @@ func workspacePushReplay(ctx context.Context, tx *sql.Tx, w Workspace, head stri
 	}
 	if prid != nil {
 		p, e := pullRequestFrom(ctx, tx, *prid, u, false)
+		if errors.Is(e, sql.ErrNoRows) {
+			return out, true, nil
+		}
 		if e != nil {
 			return out, false, e
 		}

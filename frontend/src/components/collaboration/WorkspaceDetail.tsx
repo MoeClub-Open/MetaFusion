@@ -1,5 +1,7 @@
 "use client";
 
+import { changeOperation } from "@/lib/lifecycle";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, GitBranch, GitCommitHorizontal, GitPullRequest, Plus, RefreshCw, Upload, Users } from "lucide-react";
@@ -74,7 +76,7 @@ export function WorkspaceDetail({ id }: { id: string }) {
   const directPush = can(user, CATALOG_REVIEW_BYPASS);
 
   const errorText = useCallback((cause: unknown) => {
-    if (cause instanceof ApiError && cause.status === 409) return t("collaboration.concurrentChanged");
+    if (cause instanceof ApiError && cause.status === 409) return t(cause.message === "lifecycle_impact_conflict" ? "editor.lifecycle.stale" : "collaboration.concurrentChanged");
     return localizeCatalogError(cause instanceof Error ? cause.message : String(cause), t);
   }, [t]);
   const errorTextRef = useRef(errorText);
@@ -260,7 +262,7 @@ export function WorkspaceDetail({ id }: { id: string }) {
                 <p className="mt-2 flex flex-wrap gap-x-2 gap-y-1 text-xs text-text-muted"><span>{date(item.created_at)}</span>{item.merged_at && <span>{t("collaboration.mergedOn", { date: date(item.merged_at) })}</span>}</p>
                 <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1"><Link href={`/commits/${item.id}`} className="max-w-full break-all font-mono text-xs text-primary underline">{item.id}</Link>
                 {item.pull_request_id && <Link href={`/pull-requests/${item.pull_request_id}`} className="text-xs text-primary underline">{t("collaboration.openPullRequest")}</Link>}</div>
-                <ul className="mt-3 space-y-2">{item.changes.map(change => <li key={`${change.target}:${change.id}`} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border border-line p-3"><span className="min-w-0 break-words text-sm text-text-body">{objectTitle(change.after ?? change.before, change.id)}</span><button type="button" className={button} onClick={() => openDiff(change, t("collaboration.parentCommit"), item.message, item.authors.map(author => author.name || author.id).join(", "))}>{t("collaboration.viewDiff")}</button></li>)}</ul>
+                <ul className="mt-3 space-y-2">{item.changes.map(change => <li key={`${change.target}:${change.id}`} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border border-line p-3"><span className="min-w-0 break-words text-sm text-text-body">{t(changeOperation(change.before, change.after))} · {objectTitle(change.after ?? change.before, change.id)}</span><button type="button" className={button} onClick={() => openDiff(change, t("collaboration.parentCommit"), item.message, item.authors.map(author => author.name || author.id).join(", "))}>{t("collaboration.viewDiff")}</button></li>)}</ul>
               </details>
             </li>)}</ol>}
             {commits.length<historyTotal&&<button type="button" className={`${button} mt-4`} disabled={!!busy} onClick={()=>void run("history",async signal=>{const page=await listWorkspaceCommits(id,signal,{offset:commits.length});if(!signal.aborted&&session.current.epoch===epoch){setCommits(current=>{const known=new Set(current.map(item=>item.id));return [...page.items.filter(item=>!known.has(item.id)).reverse(),...current]});setHistoryTotal(page.total)}})}>{t("versioning.olderHistory")}</button>}

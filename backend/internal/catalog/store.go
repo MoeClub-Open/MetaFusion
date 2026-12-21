@@ -462,7 +462,12 @@ func audit(ctx context.Context, tx *sql.Tx, id string, version int64, u User, no
 	u = collaborationAttribution(ctx, u)
 	// actor_name 与 actor_id 一起落库：读取修订历史不再需要 JOIN auth.users
 	// （账号表归账号服务，跨 schema 读会让两个系统在数据层重新耦合）。
-	if _, err := tx.ExecContext(ctx, "INSERT INTO catalog.revisions(target_id,version,actor_id,actor_name,edit_note,sources,snapshot) VALUES($1,$2,$3,$4,$5,$6,$7)", id, version, u.ID, u.Username, note, encode(sources), encode(snapshot)); err != nil {
+	// 同一操作派生的关系、引用等修订也关联到实际来源提交。
+	if _, err := tx.ExecContext(ctx, `WITH revision AS (
+ INSERT INTO catalog.revisions(target_id,version,actor_id,actor_name,edit_note,sources,snapshot) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id)
+ INSERT INTO catalog.revision_commits(revision_id,commit_id)
+ SELECT id,NULLIF(current_setting('metafusion.commit_id',true),'')::uuid FROM revision
+ WHERE NULLIF(current_setting('metafusion.commit_id',true),'') IS NOT NULL ON CONFLICT DO NOTHING`, id, version, u.ID, u.Username, note, encode(sources), encode(snapshot)); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, "INSERT INTO catalog.outbox(id,type,entity_id,version,payload) VALUES($1,$2,$3,$4,$5)", uuid.NewString(), eventType, id, version, encode(snapshot))
@@ -545,8 +550,11 @@ func (s *Store) saveEntityTx(ctx context.Context, tx *sql.Tx, input Edit, u User
 			if err != nil {
 				return err
 			}
-			restore, _ := ctx.Value(versionRestoreKey{}).(bool)
-			if !visible(old, &u) || old.State == "deleted" && !(restore && u.Can(PermissionLifecycleManage)) || old.State == "merged" {
+			if old.State == "deleted" {
+				if !isLifecycleRestore(ctx, e.ID, u) {
+					return errForbidden
+				}
+			} else if !visible(old, &u) || old.State == "merged" {
 				return errForbidden
 			}
 			if old.Version != input.ExpectedVersion {
@@ -568,7 +576,8 @@ func (s *Store) saveEntityTx(ctx context.Context, tx *sql.Tx, input Edit, u User
 			e.Version = old.Version + 1
 		}
 		permissionBase := old
-		if restore, _ := ctx.Value(versionRestoreKey{}).(bool); restore && old.State == "deleted" && u.Can(PermissionLifecycleManage) {
+		// 删除态已在读取旧版本时验证恢复授权，按活动态复用内容与引用校验。
+		if old.State == "deleted" {
 			permissionBase.State = "active"
 			e.State = "active"
 			e.RedirectID = ""
@@ -1099,7 +1108,7 @@ func compileListFilter(ctx context.Context, s *Store, o ListOptions, u *User, ar
 			if ferr != nil {
 				return nil, ferr
 			}
-			parts = append(parts, "NOT COALESCE((" + cond + "), false)")
+			parts = append(parts, "NOT COALESCE(("+cond+"), false)")
 		}
 	}
 	if len(o.Tags) > 0 {

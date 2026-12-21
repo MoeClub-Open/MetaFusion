@@ -38,12 +38,17 @@ func (s *Store) getMany(ctx context.Context, ids []string, u *User) (map[string]
 }
 
 func getManyFrom(ctx context.Context, q queryer, ids []string, u *User) (map[string]Entity, error) {
+	return getManyMatching(ctx, q, ids, u, visible)
+}
+
+// 只控制本次查询的根实体；曲目所引用的表达等关联实体仍按调用者原权限过滤。
+func getManyMatching(ctx context.Context, q queryer, ids []string, u *User, include func(Entity, *User) bool) (map[string]Entity, error) {
 	out, err := entityDocuments(ctx, q, ids)
 	if err != nil {
 		return nil, err
 	}
 	for id, e := range out {
-		if !visible(e, u) {
+		if !include(e, u) {
 			delete(out, id)
 		}
 	}
@@ -400,7 +405,7 @@ func canAttachToTarget(u User, tgt Entity) bool {
 	if tgt.State == "deleted" || tgt.State == "merged" {
 		return false
 	}
-	// 目标端否决权：自己的条目，或持实体编辑权时对公开条目建边/拆边（旧 editor）。
+	// 目标端否决权：自己的条目，或持实体编辑权时对公开条目建边（旧 editor）。
 	return ownedBy(tgt, u) || tgt.State == "active" && u.Can(PermissionEntityEdit)
 }
 
@@ -503,6 +508,7 @@ func attrsOrEmpty(m map[string]any) map[string]any {
 
 func (s *Store) saveRelationTx(ctx context.Context, tx *sql.Tx, input RelationEdit, u User) (Relation, error) {
 	r := input.Relation
+	restoring := isLifecycleRestore(ctx, input.createID, u)
 	r.Attributes = attrsOrEmpty(r.Attributes)
 	err := func() error {
 		if err := validateSources(input.Sources); err != nil {
@@ -536,6 +542,10 @@ func (s *Store) saveRelationTx(ctx context.Context, tx *sql.Tx, input RelationEd
 				r.ID = newID()
 			}
 			r.Version = 1
+			if restoring {
+				// 受信快照携带删除前版本，删除修订占下一版，恢复再推进一版。
+				r.Version = input.Relation.Version + 2
+			}
 			// R1 幂等声明与业务写入同一事务（用法同 Save，见 idempotency.go）。
 			if input.idempotency != nil {
 				prior, claimed, cerr := claimIdempotencyTx(ctx, tx, input.idempotency)
@@ -626,7 +636,7 @@ func (s *Store) saveRelationTx(ctx context.Context, tx *sql.Tx, input RelationEd
 			}
 		}
 		// 只有新建关系才是"一次收录事件"；改属性（换 position、补 attributes）不重复通知。
-		if old == nil {
+		if old == nil && !restoring {
 			return notifyIncludedRelation(ctx, tx, r, src, tgt, u)
 		}
 		return nil
@@ -652,25 +662,13 @@ func (s *Store) deleteRelationTx(ctx context.Context, tx *sql.Tx, id string, exp
 	if expected != r.Version {
 		return errVersionConflict
 	}
-	src, err := get(ctx, tx, r.SourceID)
-	if err != nil {
+	if err := authorizeRelationDelete(ctx, tx, r, u); err != nil {
 		return err
-	}
-	if !canWriteRelation(u, src) {
-		return errForbidden
-	}
-	// 删除同样受目标端否决权约束：他人已发布条目上的边不得单方面拆除。
-	tgt, err := get(ctx, tx, r.TargetID)
-	if err != nil {
-		return err
-	}
-	if !canAttachToTarget(u, tgt) {
-		return errForbidden
 	}
 	// 删除同样收敛到版本条件：读到版本与真正删除之间可能被并发更新插队，
 	// 无条件 DELETE 会把对方刚落库的写入一并抹掉（丢更新）。
-	var res sql.Result
-	if res, err = tx.ExecContext(ctx, "DELETE FROM catalog.relations WHERE id=$1 AND version=$2", id, expected); err != nil {
+	res, err := tx.ExecContext(ctx, "DELETE FROM catalog.relations WHERE id=$1 AND version=$2", id, expected)
+	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {

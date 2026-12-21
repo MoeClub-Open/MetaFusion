@@ -11,9 +11,8 @@ import { AssistantAdmin } from "@/components/assistant/AssistantAdmin";
 import { CuratorAdmin } from "@/components/curator/CuratorAdmin";
 import { PublicSourcesAdmin } from "@/components/admin/PublicSourcesAdmin";
 import { DefinitionsEditor, DefinitionDraftProvider } from "@/components/catalog/DefinitionsEditor";
-import { ChangeNote } from "@/components/catalog/Fields";
-import type { Source } from "@/components/catalog/api";
-import { useDefinitions, getKindName } from "@/lib/definitions";
+import { EntityLifecycleDialog } from "@/components/editor/EntityLifecycle";
+import type { InventoryRecord } from "./entityInventory";
 import { PageContainer } from "@/components/ui/PageShell";
 import { Select } from "@/components/ui/Select";
 import { TabPanel } from "@/components/ui/TabPanel";
@@ -21,10 +20,8 @@ import { ExternalDatabasesTab } from "./components/tabs/ExternalDatabasesTab";
 import { RateLimitsTab } from "./components/tabs/RateLimitsTab";
 import { ShelvesTab } from "./components/tabs/ShelvesTab";
 import { ExchangeTab } from "./components/tabs/ExchangeTab";
-import { CATALOG_LIFECYCLE_MANAGE, can } from "@/lib/permissions";
 import { fetchApi } from "@/lib/api";
 import { localizeCatalogError } from "@/lib/catalogErrors";
-import { ConfirmDialog } from "@/components/oauth/ConfirmDialog";
 import type { LucideIcon } from "lucide-react";
 import {
   LayoutDashboard,
@@ -70,13 +67,7 @@ const NAV_GROUPS: { labelKey: string; tabs: { id: AdminTab; labelKey: string; ic
 
 export function CatalogWorkbench({ active }: { active: boolean }) {
   const { user } = useAuth();
-  const { t, tr, locale } = useI18n();
-
-  const { kinds } = useDefinitions();
-
-  // 层级名与可选项：服务端 definitions.kinds 优先，服务端未给时退回内置骨架清单，
-  // 字典只作名称兜底（缺键退原始码）。
-  const kindLabel = (code: string) => getKindName(kinds, code, locale, tr(`catalog.kind.${code}`, code));
+  const { t } = useI18n();
   const [compactNav, setCompactNav] = useState(false);
   const [query, setQuery] = useState(DEFAULT_QUERY);
 
@@ -87,7 +78,6 @@ export function CatalogWorkbench({ active }: { active: boolean }) {
   const visibleTabs = visibleGroups.flatMap((group) => group.tabs);
   const visibleTabsKey = visibleTabs.map((item) => item.id).join(",");
   const currentTab = visibleTabs.some((item) => item.id === activeTab) ? activeTab : (visibleTabs[0]?.id || "overview");
-  const mayManageLifecycle = can(user, CATALOG_LIFECYCLE_MANAGE);
   const selectTab = (tab: AdminTab) => {
     if (!canUseCatalogAdminTab(user, tab)) return;
     setActiveTab(tab);
@@ -110,44 +100,37 @@ export function CatalogWorkbench({ active }: { active: boolean }) {
   // Merge form states
   const [mergeSource, setMergeSource] = useState("");
   const [mergeTarget, setMergeTarget] = useState("");
-  const [mergeNote, setMergeNote] = useState("");
   const [mergeMessage, setMergeMessage] = useState("");
-  // 合并结果的成功/失败由状态位决定配色：原先靠 "Error: " 前缀判定，等于把英文前缀写进流程。
-  const [mergeError, setMergeError] = useState(false);
   const [merging, setMerging] = useState(false);
   const mergeBusy = useRef(false);
-  const [mergePreview, setMergePreview] = useState<{source: Record<string, any>; target: Record<string, any>; note: string; sources: Source[]} | null>(null);
+  const [mergePreview, setMergePreview] = useState<{ source: InventoryRecord; target: InventoryRecord } | null>(null);
   const handleMergeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const sourceId = mergeSource.trim();
     const targetId = mergeTarget.trim();
-    if (mergeBusy.current || !mayManageLifecycle) return;
+    if (mergeBusy.current || !canUseCatalogAdminTab(user, "merge")) return;
     mergeBusy.current = true;
     setMerging(true);
     setMergeMessage("");
-    setMergeError(false);
     try {
       // 前置校验与 lifecycle.go 的合并约束同一口径：源与目标要读得到、同 kind、
       // 同归属（作品/发行版/载体/父级/内容单元）、目标已发布、源不是已删除/已合并。
       // 少任何一条，服务端只会回 invalid_merge_target / invalid_state——先在本地讲清楚。
       const pair = await Promise.all([
-        fetchApi<Record<string, any>>(`/catalog/entities/${encodeURIComponent(sourceId)}`),
-        fetchApi<Record<string, any>>(`/catalog/entities/${encodeURIComponent(targetId)}`),
+        fetchApi<InventoryRecord>(`/catalog/entities/${encodeURIComponent(sourceId)}`),
+        fetchApi<InventoryRecord>(`/catalog/entities/${encodeURIComponent(targetId)}`),
       ]);
       const [source, target] = pair;
       if (source.state === "deleted" || source.state === "merged") {
-        setMergeError(true);
         setMergeMessage(t("admin.console.mergeSourceRetired"));
         return;
       }
       if (!isCompatibleMergeTarget(source, target)) {
-        setMergeError(true);
         setMergeMessage(t("admin.console.mergeInvalidTarget"));
         return;
       }
-      setMergePreview({source, target, note: mergeNote.trim(), sources: []});
+      setMergePreview({ source, target });
     } catch (err) {
-      setMergeError(true);
       setMergeMessage(localizeCatalogError(String((err as Error).message || err), t));
     } finally {
       mergeBusy.current = false;
@@ -155,29 +138,6 @@ export function CatalogWorkbench({ active }: { active: boolean }) {
     }
   };
 
-  const confirmMerge = async () => {
-    if (!mergePreview || mergeBusy.current || !mayManageLifecycle) return;
-    const {source, target, note, sources} = mergePreview;
-    mergeBusy.current = true;
-    setMerging(true);
-    try {
-      await fetchApi(`/catalog/entities/${encodeURIComponent(source.id)}/lifecycle`, {
-        method: "POST",
-        body: JSON.stringify({ target_id: target.id, expected_version: source.version,
-          edit_note: note, sources }),
-      });
-      setMergeError(false);
-      setMergeMessage(t("admin.console.mergeSuccess"));
-      setMergeSource(""); setMergeTarget(""); setMergeNote("");
-    } catch (err) {
-      setMergeError(true);
-      setMergeMessage(localizeCatalogError(String((err as Error).message || err), t));
-    } finally {
-      setMergePreview(null);
-      mergeBusy.current = false;
-      setMerging(false);
-    }
-  };
 
   return (
     <div className="flex flex-col bg-background text-text-strong [--radius-control:0px] [--radius-card:0px]">
@@ -243,13 +203,12 @@ export function CatalogWorkbench({ active }: { active: boolean }) {
             className="space-y-3 [&>*:first-child]:mt-0">
           {currentTab === "overview" && <CatalogOverview />}
 
-          {currentTab === "entities" && mayManageLifecycle && (
+          {currentTab === "entities" && (
             <EntityBrowser active={active} query={query} onQuery={setQuery}
               onMerge={(source, target) => {
                 setMergeSource(source);
                 setMergeTarget(target ?? "");
                 setMergeMessage("");
-                setMergeNote("");
                 selectTab("merge");
               }} />
           )}
@@ -282,6 +241,7 @@ export function CatalogWorkbench({ active }: { active: boolean }) {
                     type="text"
                     required
                     id="merge-source"
+                    disabled={merging}
                     value={mergeSource}
                     onChange={(e) => setMergeSource(e.target.value)}
                     placeholder={t("admin.entityUuidPlaceholder")}
@@ -297,6 +257,7 @@ export function CatalogWorkbench({ active }: { active: boolean }) {
                     type="text"
                     required
                     id="merge-target"
+                    disabled={merging}
                     value={mergeTarget}
                     onChange={(e) => setMergeTarget(e.target.value)}
                     placeholder={t("admin.entityUuidPlaceholder")}
@@ -304,14 +265,8 @@ export function CatalogWorkbench({ active }: { active: boolean }) {
                   />
                 </div>
 
-                <div className="catalog-v2">
-                  <ChangeNote note={mergeNote} setNote={setMergeNote} />
-                </div>
-
                 {mergeMessage && (
-                  <div role={mergeError ? "alert" : "status"} className={`p-3 rounded-lg text-xs font-mono ${
-                    mergeError ? "bg-rose-500/20 text-danger" : "bg-emerald-500/20 text-success"
-                  }`}>
+                  <div role="alert" className="p-3 text-xs text-danger bg-rose-500/20">
                     {mergeMessage}
                   </div>
                 )}
@@ -321,7 +276,7 @@ export function CatalogWorkbench({ active }: { active: boolean }) {
                   disabled={merging}
                   className="px-5 py-2.5 rounded-lg bg-primary hover:bg-primary/90 disabled:opacity-50 text-primary-foreground text-xs font-semibold transition-all shadow-xs cursor-pointer"
                 >
-                  {merging ? t("admin.console.merging") : t("admin.console.previewMerge")}
+                  {merging ? t("common.loading") : t("admin.console.previewMerge")}
                 </button>
               </form>
             </div>
@@ -336,21 +291,8 @@ export function CatalogWorkbench({ active }: { active: boolean }) {
         </DefinitionDraftProvider>
       </PageContainer>
 
-      <ConfirmDialog open={mergePreview != null} title={t("admin.console.mergeTitle")}
-        message={<div className="space-y-3">
-          <p>{t("admin.console.mergeConfirm")}</p>
-          {[ ["admin.console.sourceUuid", mergePreview?.source], ["admin.console.targetUuid", mergePreview?.target] ].map(([label, entity]) => {
-            const row = entity as Record<string, any> | undefined;
-            return <div key={String(label)} className="rounded-lg border border-line p-2 text-text-body">
-              <div className="text-text-muted">{t(String(label))}</div>
-              <div className="font-semibold break-words">{row?.title} · {row ? kindLabel(row.kind) : ""} · v{row?.version}</div>
-              <div className="font-mono break-all">{row?.id}</div>
-            </div>;
-          })}
-          <p className="break-words">{mergePreview?.note}</p>
-        </div>}
-        confirmLabel={t("admin.console.executeMerge")} busy={merging}
-        onClose={() => { if (!merging) setMergePreview(null); }} onConfirm={() => void confirmMerge()} />
+      {mergePreview && currentTab === "merge" && <EntityLifecycleDialog source={mergePreview.source} action="merge"
+        initialTarget={mergePreview.target} onClose={() => setMergePreview(null)} />}
 
     </div>
   );

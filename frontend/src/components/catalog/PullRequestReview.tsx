@@ -1,5 +1,7 @@
 "use client";
 
+import { changeOperation } from "@/lib/lifecycle";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { GitCommitHorizontal, GitMerge, GitPullRequest, RefreshCw } from "lucide-react";
@@ -176,7 +178,7 @@ export function PullRequestDetail({ id }: { id: string }) {
       if (scope.controller.signal.aborted || token !== mutation.current) return;
       if (caught instanceof ApiError && caught.status === 409) {
         setConflict(true);
-        setError(t("collaboration.refreshConflict"));
+        setError(t(caught.message === "lifecycle_impact_conflict" ? "editor.lifecycle.stale" : "collaboration.refreshConflict"));
       } else if (caught instanceof ApiError && [401, 403, 404].includes(caught.status)) {
         setData(undefined);
         setDiff(null);
@@ -238,7 +240,7 @@ export function PullRequestDetail({ id }: { id: string }) {
           {data.changes.map(change => <li key={`${change.target}:${change.id}`} className="flex flex-wrap items-center justify-between gap-2 py-3 first:pt-0 last:pb-0">
             <div className="min-w-0 space-y-1">
               <p className="break-words text-sm text-text-strong">{objectTitle(change.base, change.committed, change.id)}</p>
-              <p className="break-all text-xs text-text-muted">{t(`collaboration.${change.target}`)} · {t(change.base === null ? "collaboration.created" : change.committed === null ? "collaboration.deleted" : "collaboration.modified")} · <span className="font-mono">{change.id}</span></p>
+              <p className="break-all text-xs text-text-muted">{t(`collaboration.${change.target}`)} · {t(changeOperation(change.base, change.committed))} · <span className="font-mono">{change.id}</span></p>
             </div>
             <button type="button" className="shrink-0 whitespace-nowrap rounded-control border border-line px-3 py-2 text-xs text-text-body hover:bg-surfaceHover" onClick={() => openDiff({ ...change, before: change.base, after: change.committed })}>{t("collaboration.viewDiff")}</button>
           </li>)}

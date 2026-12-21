@@ -18,6 +18,11 @@ func TestWorkspaceDeleteIgnoresNestedObjectKeyOrder(t *testing.T) {
 	if err != nil || len(conflicts) != 1 || conflicts[0].Kind != "delete_modified" {
 		t.Fatalf("real concurrent edit lost: %+v %v", conflicts, err)
 	}
+	// 恢复会复用原关系 ID 和属性，版本不同仍须返回可处理的三方冲突。
+	_, conflicts, err = mergeWorkspaceObject(o, current, 3)
+	if err != nil || len(conflicts) != 1 || conflicts[0].Kind != "delete_modified" || conflicts[0].CurrentVersion != 3 {
+		t.Fatalf("restored relation lost: %+v %v", conflicts, err)
+	}
 }
 
 func TestWorkspaceConflictDistinguishesMissingAndNull(t *testing.T) {

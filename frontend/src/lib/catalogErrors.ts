@@ -51,6 +51,13 @@ const CODE_KEYS: Record<string, string> = {
   // 合并/生命周期两条路径的拒绝码：目标不同归属或非同层级（invalid_merge_target）、
   // 源已删除或已合并、或状态值不在允许集合内（invalid_state）。
   invalid_merge_target: "catalog.error.invalidMergeTarget",
+  lifecycle_dirty: "editor.lifecycle.dirty",
+  lifecycle_blocked: "editor.lifecycle.blocked",
+  lifecycle_impact_conflict: "editor.lifecycle.stale",
+  restore_unavailable: "editor.lifecycle.unavailable",
+  workspace_version_conflict: "collaboration.concurrentChanged",
+  workspace_conflict: "collaboration.concurrentChanged",
+  workspace_archived: "collaboration.state.archived",
   invalid_state: "catalog.error.invalidState",
   // 提供来源时检查其格式；缺少来源不阻止操作。
   invalid_source: "catalog.error.invalidSource",

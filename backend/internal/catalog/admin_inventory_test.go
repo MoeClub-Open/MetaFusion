@@ -70,6 +70,26 @@ func TestAdminInventoryPermissionAndValidation(t *testing.T) {
 	}
 }
 
+func TestAdminInventoryRestoreScope(t *testing.T) {
+	const path = "/api/admin/catalog-entities"
+	restore := &User{ID: uuid.NewString(), Permissions: []string{PermissionEntityRestore}, FromPAT: true}
+	engine := adminInventoryEngine(&Store{}, restore)
+	for _, query := range []string{"", "?state=", "?state=active", "?state=merged"} {
+		if got := adminInventoryRequest(engine, path+query); got.Code != http.StatusForbidden {
+			t.Fatalf("restore scope allowed %s: %d %s", query, got.Code, got.Body.String())
+		}
+	}
+	if got := adminInventoryRequest(engine, path+"?state=deleted&state=merged"); got.Code != http.StatusBadRequest {
+		t.Fatalf("ambiguous state: %d %s", got.Code, got.Body.String())
+	}
+	for _, code := range []string{PermissionEntityDelete, PermissionEntityMerge, PermissionRelationDelete, PermissionEntityEdit} {
+		viewer := &User{ID: uuid.NewString(), Permissions: []string{code}}
+		if got := adminInventoryRequest(adminInventoryEngine(&Store{}, viewer), path+"?state=deleted"); got.Code != http.StatusForbidden {
+			t.Fatalf("%s: %d %s", code, got.Code, got.Body.String())
+		}
+	}
+}
+
 func TestPostgresAdminEntityInventoryAllStatesAndFilters(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
@@ -126,6 +146,15 @@ func TestPostgresAdminEntityInventoryAllStatesAndFilters(t *testing.T) {
 	literal := read("q=%25")
 	if literal.Total != 0 {
 		t.Fatalf("LIKE metacharacter became wildcard: %+v", literal)
+	}
+	restore := &User{ID: uuid.NewString(), Permissions: []string{PermissionEntityRestore}, FromPAT: true}
+	engine = adminInventoryEngine(f.s, restore)
+	trash := read("state=deleted&q=inventory%20needle&kind=agent")
+	if trash.Total != 1 || len(trash.Items) != 1 || trash.Items[0].State != "deleted" || trash.Items[0].ID != deleted.ID {
+		t.Fatalf("restore scope inventory: %+v", trash)
+	}
+	if visible(trash.Items[0], restore) {
+		t.Fatal("trash access must not expand normal entity visibility")
 	}
 	public, err := f.s.List(ctx, ListOptions{Kind: "agent", Limit: 100}, nil)
 	if err != nil {

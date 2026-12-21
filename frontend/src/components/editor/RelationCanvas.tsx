@@ -20,6 +20,8 @@ type Props = {
   peerHref: (id: string) => string;
   summary: (relation: EditorRelation) => ReactNode;
   canWrite: boolean;
+  canRemove: (relation: EditorRelation) => boolean;
+  removeLabel: (relation: EditorRelation) => string;
   locked: boolean;
   canConnect: (peerId: string) => boolean;
   onConnect: (peerId?: string) => void;
@@ -29,7 +31,7 @@ type Props = {
 
 /** 只负责当前页的选择和连线。编辑、删除和创建都回到已有副本表单。 */
 export function RelationCanvas({ subjectId, subjectName, subjectKind, rows, peers, peerLabel, peerHref,
-  summary, canWrite, locked, canConnect, onConnect, onEdit, onRemove }: Props) {
+  summary, canWrite, canRemove, removeLabel, locked, canConnect, onConnect, onEdit, onRemove }: Props) {
   const { t, locale } = useI18n();
   const { definitions, kinds } = useDefinitions();
   const [selection, select] = useState<Selection>({ node: subjectId });
@@ -137,18 +139,18 @@ export function RelationCanvas({ subjectId, subjectName, subjectKind, rows, peer
         className="mf-focus inline-flex items-center gap-1 text-primary hover:underline">
         {t("admin.entities.open")}<ArrowUpRight size={13} aria-hidden />
       </a>}
-      {canWrite && (selected ? <>
-        {!!definitions?.relations?.[selected.r.type]?.fields?.length &&
+      {selected ? <>
+        {canWrite && !!definitions?.relations?.[selected.r.type]?.fields?.length &&
           <button type="button" className={styles.action} onClick={() => onEdit(selected.r)} disabled={locked}>
             <Pencil size={14} aria-hidden />{t("common.edit")}
           </button>}
-        <button type="button" className={`${styles.action} text-danger!`} onClick={() => onRemove(selected.r)} disabled={locked}>
-          <Trash2 size={14} aria-hidden />{t("editor.relation.remove")}
-        </button>
-      </> : <button type="button" className={styles.action} onClick={() => onConnect(peer)}
+        {canRemove(selected.r) && <button type="button" className={`${styles.action} text-danger!`} onClick={() => onRemove(selected.r)} disabled={locked}>
+          <Trash2 size={14} aria-hidden />{removeLabel(selected.r)}
+        </button>}
+      </> : canWrite && <button type="button" className={styles.action} onClick={() => onConnect(peer)}
         disabled={locked || (!!peer && !canConnect(peer))}>
         <Plus size={14} aria-hidden />{t("editor.canvas.connect")}
-      </button>)}
+      </button>}
     </div>
   </div>;
 }

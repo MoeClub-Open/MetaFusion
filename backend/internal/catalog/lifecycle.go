@@ -18,26 +18,24 @@ type LifecycleEdit struct {
 	Sources         []Source `json:"sources"`
 }
 
-// 生命周期只维护删除和合并。正常条目为 active，审核发生在提交上。
-// 终态仍由权限与身份解析控制读取；恢复事实使用新提交，不改历史快照。
-func (s *Store) Lifecycle(ctx context.Context, id string, input LifecycleEdit, u User) (Entity, error) {
-	var e Entity
-	err := s.writeCatalog(ctx, func(tx *sql.Tx) error {
-		if err := setCatalogVersionActor(ctx, tx, u, nil, input.EditNote); err != nil {
-			return err
-		}
-		var err error
-		e, err = s.lifecycleTx(ctx, tx, id, input, u)
-		return err
-	})
-	return e, err
+// 合并预览和落库共用目标约束。源在事务内可能已标记为 merged，源状态单独检查。
+// 同类实体跨父合并会撕裂层级，必须同时检查所有归属列。
+func validLifecycleTarget(source, target Entity) bool {
+	return target.State == "active" && target.ID != source.ID && target.Kind == source.Kind &&
+		target.WorkID == source.WorkID && target.ContentUnitID == source.ContentUnitID &&
+		target.ReleaseID == source.ReleaseID && target.MediumID == source.MediumID && target.ParentID == source.ParentID
 }
 
+// 仅由正式合入事务执行删除和合并，恢复另走 restoreLifecycleTx。
 func (s *Store) lifecycleTx(ctx context.Context, tx *sql.Tx, id string, input LifecycleEdit, u User) (Entity, error) {
 	var e Entity
 	// SSI includes concurrent references and relation changes in lifecycle checks.
 	err := func() error {
-		if !u.Can(PermissionLifecycleManage) {
+		permission := PermissionEntityDelete
+		if input.TargetID != "" {
+			permission = PermissionEntityMerge
+		}
+		if !u.Can(permission) {
 			return errForbidden
 		}
 		if err := validateSources(input.Sources); err != nil {
@@ -62,17 +60,11 @@ func (s *Store) lifecycleTx(ctx context.Context, tx *sql.Tx, id string, input Li
 			if err != nil {
 				return err
 			}
-			// 合并目标必须同 kind、同归属（Work/Release/Medium/ContentUnitID 均相等，
-			// 含 ParentID）：跨父合并会撕裂层级，由复合外键在提交时拦截，
-			// 此处提前报 invalid_merge_target。目标必须 active。
-			if target.Kind != e.Kind || target.ID == e.ID || target.State == "deleted" || target.State == "merged" || target.WorkID != e.WorkID || target.ReleaseID != e.ReleaseID || target.MediumID != e.MediumID || target.ParentID != e.ParentID {
+			if !validLifecycleTarget(e, target) {
 				return fmt.Errorf("invalid_merge_target")
 			}
 			e.RedirectID = target.ID
 			e.State = "merged"
-			if target.ContentUnitID != e.ContentUnitID || target.State != "active" {
-				return fmt.Errorf("invalid_merge_target")
-			}
 			if err = mergeReferences(ctx, tx, e, target, u, input); err != nil {
 				return err
 			}
@@ -87,15 +79,19 @@ func (s *Store) lifecycleTx(ctx context.Context, tx *sql.Tx, id string, input Li
 		stored.Subjects = nil
 		// 纯删除（非合并）级联清理关系边：实体作为 source 或 target 的边都不再有意义。
 		// 合并分支由 mergeReferences 把端点改写到 target，不能在这里重复删。
-		// 不逐条记 relation.deleted 审计——entity.deleted 的修订已留痕，边是其级联后果。
 		if input.TargetID == "" {
-			if _, err = tx.ExecContext(ctx, "DELETE FROM catalog.relations WHERE source_id=$1 OR target_id=$1", e.ID); err != nil {
+			if err = deleteLifecycleRelations(ctx, tx, e.ID, input, u); err != nil {
 				return err
 			}
-			if e.Kind == "release" {
-				if _, err = tx.ExecContext(ctx, "DELETE FROM catalog.release_subjects WHERE release_id=$1", e.ID); err != nil {
-					return err
-				}
+			// 只解除本实体拥有的映射，不删除对端的作品、表达或其他曲目的收录。
+			switch e.Kind {
+			case "release":
+				_, err = tx.ExecContext(ctx, "DELETE FROM catalog.release_subjects WHERE release_id=$1", e.ID)
+			case "track":
+				_, err = tx.ExecContext(ctx, "DELETE FROM catalog.track_contents WHERE track_id=$1", e.ID)
+			}
+			if err != nil {
+				return err
 			}
 		}
 		// 与 Save 同一原则：版本条件进 WHERE，读版本与写入是同一次原子操作。

@@ -2,6 +2,7 @@
 
 import { useId, useMemo, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
+import { CATALOG_LIFECYCLE_CODES } from "@/lib/permissions";
 
 export function PermissionScopePicker({ options, value, onChange, grantable = options, disabled = false }: {
   options: string[]; value: string[]; onChange: (value: string[]) => void;
@@ -17,7 +18,8 @@ export function PermissionScopePicker({ options, value, onChange, grantable = op
   const groups = useMemo(() => {
     const grouped = new Map<string, string[]>();
     for (const scope of Array.from(new Set(options))) {
-      const service = scope.split(".")[0];
+      // PAT 和 MCP 的删除、恢复、合并单独展示，避免与日常编辑一起误选。
+      const service = CATALOG_LIFECYCLE_CODES.includes(scope) ? "catalogLifecycle" : scope.split(".")[0];
       grouped.set(service, [...(grouped.get(service) || []), scope]);
     }
     return Array.from(grouped);

@@ -201,10 +201,10 @@ func (s *Store) checkoutWorkspaceObjects(ctx context.Context, tx *sql.Tx, wid st
 			if target == "entity" {
 				var e Entity
 				_ = json.Unmarshal(raw, &e)
-				if !canEditEntity(u, e) {
+				if !canEditEntity(u, e) && !u.Can(PermissionEntityDelete) && !u.Can(PermissionEntityMerge) {
 					return errForbidden
 				}
-			} else if !u.Can(PermissionRelationEdit) {
+			} else if !u.Can(PermissionRelationEdit) && !u.Can(PermissionRelationDelete) {
 				return errForbidden
 			}
 			if _, err = tx.ExecContext(ctx, `INSERT INTO catalog.workspace_objects(workspace_id,target,target_id,base_version,base_document,head_document,document) VALUES($1,$2,$3,$4,$5,$5,$5)`, wid, target, id, version, string(raw)); err != nil {
@@ -685,6 +685,9 @@ func workspaceEditableMap(raw json.RawMessage, target string) map[string]json.Ra
 		allowed = relationCommitFields
 	}
 	out := map[string]json.RawMessage{}
+	if target == "entity" && all["_lifecycle"] != nil {
+		out["_lifecycle"] = all["_lifecycle"]
+	}
 	for _, k := range allowed {
 		v, ok := all[k]
 		if k == "attributes" || target == "entity" && k == "translations" {
@@ -878,7 +881,7 @@ func workspaceAuthorizeObject(ctx context.Context, q queryer, wid, target string
 	return nil
 }
 func workspaceAuthorizeSubmission(ctx context.Context, q queryer, w Workspace, u User, dirtyOnly bool) error {
-	if u.FromPAT && !u.Can(PermissionEntityEdit) && !u.Can(PermissionRelationEdit) {
+	if u.FromPAT && !u.Can(PermissionEntityEdit) && !u.Can(PermissionRelationEdit) && !u.Can(PermissionEntityDelete) && !u.Can(PermissionEntityMerge) && !u.Can(PermissionEntityRestore) && !u.Can(PermissionRelationDelete) {
 		return errForbidden
 	}
 	for _, o := range w.Objects {
@@ -891,13 +894,7 @@ func workspaceAuthorizeSubmission(ctx context.Context, q queryer, w Workspace, u
 		} else if workspaceSameFact(o.Base, o.Committed, o.Target) {
 			continue
 		}
-		if rawNull(raw) {
-			raw = o.Base
-		}
-		if rawNull(raw) {
-			continue
-		}
-		if err := workspaceAuthorizeObject(ctx, q, w.ID, o.Target, raw, u); err != nil {
+		if err := authorizeTransition(ctx, q, w.ID, o, raw, u); err != nil {
 			return err
 		}
 	}
@@ -956,12 +953,6 @@ func (s *Store) SaveWorkspaceChanges(ctx context.Context, id string, in Workspac
 			if op.Target != "entity" && op.Target != "relation" {
 				return fail(fmt.Errorf("invalid_commit_target"))
 			}
-			if op.Target == "relation" && !u.Can(PermissionRelationEdit) {
-				return fail(errForbidden)
-			}
-			if op.Target == "entity" && u.FromPAT && !u.Can(PermissionEntityEdit) {
-				return fail(errForbidden)
-			}
 			oid := op.ID
 			if strings.HasPrefix(oid, "@local:") {
 				oid = out.Refs[strings.TrimPrefix(oid, "@local:")]
@@ -976,6 +967,28 @@ func (s *Store) SaveWorkspaceChanges(ctx context.Context, id string, in Workspac
 				}
 			} else if !collaborationID(oid) {
 				return fail(fmt.Errorf("invalid_id"))
+			}
+			if op.Target == "entity" && lifecyclePermission(op.Action) != "" {
+				// 尚未合入的新实体仅撤销副本内的创建，不涉及正式目录生命周期。
+				draft := false
+				if op.Action == "delete" {
+					if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM catalog.workspace_objects WHERE workspace_id=$1 AND target='entity' AND target_id=$2 AND base_version=0 AND base_document IS NULL)`, id, oid).Scan(&draft); err != nil {
+						return err
+					}
+				}
+				if !draft {
+					if err = stageLifecycle(ctx, tx, id, op, u); err != nil {
+						return fail(err)
+					}
+					continue
+				}
+			}
+			removeEdge := op.Target == "relation" && op.Action == "delete"
+			if op.TargetID != "" || op.ImpactFingerprint != "" || op.Sources != nil || op.ExpectedVersion != nil && !removeEdge {
+				return fail(fmt.Errorf("invalid_operation"))
+			}
+			if op.Target == "relation" && !u.Can(PermissionRelationEdit) && !(removeEdge && u.Can(PermissionRelationDelete)) || op.Target == "entity" && u.FromPAT && !u.Can(PermissionEntityEdit) {
+				return fail(errForbidden)
 			}
 			var base, head, current json.RawMessage
 			var version int64
@@ -995,6 +1008,12 @@ func (s *Store) SaveWorkspaceChanges(ctx context.Context, id string, in Workspac
 				}
 				if err != nil {
 					return fail(err)
+				}
+				if op.ExpectedVersion != nil && *op.ExpectedVersion != version {
+					return fail(errVersionConflict)
+				}
+				if lifecycleOf(current) != nil {
+					return fail(fmt.Errorf("lifecycle_dirty"))
 				}
 				if rawNull(current) {
 					return fail(fmt.Errorf("workspace_object_deleted"))
@@ -1069,7 +1088,7 @@ func (s *Store) SaveWorkspaceChanges(ctx context.Context, id string, in Workspac
 					return fail(fmt.Errorf("invalid_delete_operation"))
 				}
 				if op.Target == "entity" && !rawNull(base) {
-					return fail(fmt.Errorf("use_lifecycle_endpoint"))
+					return fail(fmt.Errorf("invalid_operation"))
 				}
 			default:
 				return fail(fmt.Errorf("invalid_commit_action"))
@@ -1089,11 +1108,7 @@ func (s *Store) SaveWorkspaceChanges(ctx context.Context, id string, in Workspac
 				}
 			}
 			if op.Target == "relation" {
-				authDoc := next
-				if rawNull(authDoc) {
-					authDoc = current
-				}
-				if err = workspaceAuthorizeObject(ctx, tx, id, op.Target, authDoc, u); err != nil {
+				if err = authorizeTransition(ctx, tx, id, WorkspaceObject{Target: op.Target, Base: base, Committed: current}, next, u); err != nil {
 					return fail(err)
 				}
 			}

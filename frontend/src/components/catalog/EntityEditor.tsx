@@ -12,6 +12,7 @@ import { ensureEditingWorkspace, stageEditingWorkspace, entityOperation, normali
 import { checkoutWorkspace, getWorkspace, type Workspace, type WorkspaceOperation } from "@/lib/api/collaboration";
 import { localizeCatalogError } from "@/lib/catalogErrors";
 import { useAuth } from "@/lib/authContext";
+import { canEditEntity, canUseRelationEditor } from "@/lib/permissions";
 import { LoginPrompt } from "@/components/common/LoginPrompt";
 import { EntityPicker, FieldInput, ErrorMessage, GroupFieldInput, NamesEditor, WorkspaceEntityPickerProvider } from "./Fields";
 import { EntityCover } from "@/components/common/EntityCover";
@@ -65,6 +66,7 @@ export function EntityEditor({
   // 会话来自 useAuth（唯一来源），定义来自 useDefinitions（唯一缓存）：
   // CatalogProvider 不再存这两份，本组件也不该依赖它被挂载。
   const { user } = useAuth();
+  const relationOnly = !!initial?.id && !canEditEntity(user, initial) && canUseRelationEditor(user, initial);
   const { definitions, kinds: serverKinds } = useDefinitions();
   // definitions：定位字段等由它声明，避免编辑器写死字段码。
   const defs = definitions ?? undefined;
@@ -215,12 +217,13 @@ export function EntityEditor({
     const entityId = initial?.id || params.get("entity") || undefined;
     void (async () => {
       let copy = await ensureEditingWorkspace(userId, requestedWorkspace, request.signal);
-      if (entityId && !copy.objects.some((object) => object.target === "entity" && object.id === entityId)) {
+      // 关系单独签出。仅有删除关系权限时，当前实体只提供只读上下文。
+      if (entityId && !relationOnly && !copy.objects.some((object) => object.target === "entity" && object.id === entityId)) {
         if (!active || viewerRef.current !== userId) return;
         copy = await checkoutWorkspace(copy.id, { expected_version: copy.version, entity_ids: [entityId], relation_ids: [] }, request.signal);
       }
       const object = entityId ? copy.objects.find((item) => item.target === "entity" && item.id === entityId) : undefined;
-      if (entityId && !object?.document) throw new Error("workspace_object_not_found");
+      if (entityId && !object?.document && (!relationOnly || object)) throw new Error("workspace_object_not_found");
       if (!active || viewerRef.current !== userId) return;
       const document = (base ? initial : object?.document) as Entity | undefined;
       const next = document ? normalizeEditorEntity(document)
@@ -243,7 +246,7 @@ export function EntityEditor({
       if (active && viewerRef.current === userId) setWorkspaceLoading(false);
     });
     return () => { active = false; request.abort(); };
-  }, [user?.id, initial?.id, workspaceAttempt]);
+  }, [user?.id, initial?.id, workspaceAttempt, relationOnly]);
   if (!definitions) return <p>{t("catalog.loading")}</p>;
   if (!user) {
     // ?edit=1 已由 AuthGate 纳入登录闸门（未登录先跳 /login 并带回完整目标）。这里只兜底
@@ -258,6 +261,16 @@ export function EntityEditor({
         <button type="button" onClick={() => setWorkspaceAttempt((attempt) => attempt + 1)}>{t("collaboration.editor.retry")}</button>
       </>}
     </section>;
+  }
+  if (relationOnly && initial) {
+    return <WorkspaceEntityPickerProvider value={workspace}>
+      <section className="cv-form space-y-3">
+        <h2 className="break-words text-lg font-medium">{initial.title}</h2>
+        <RelationEditorField deleteOnly workspaceId={workspace.id} workspaceVersion={workspace.version}
+          onWorkspaceChange={setWorkspace} entityId={initial.id} entityKind={initial.kind}
+          entityTitle={initial.title} initialView={relationView} />
+      </section>
+    </WorkspaceEntityPickerProvider>;
   }
   const applyKindChange = (kind: string) => {
     setE((current) => changeDraftKind(current, emptyEntity(kind)));

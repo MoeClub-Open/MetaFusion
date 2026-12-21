@@ -71,6 +71,9 @@ func respondCollaboration(c *gin.Context, value any, err error) {
 		status := 400
 		if errors.Is(operation.Cause, errForbidden) {
 			status = 403
+		} else if errors.Is(operation.Cause, errVersionConflict) || operation.Error() == "lifecycle_impact_conflict" {
+			// 预览过期时同时返回冲突状态和操作索引，让调用方定位需要重新预览的对象。
+			status = 409
 		}
 		auditlog.Fail(c, operation.Error())
 		out := gin.H{"error": operation.Error(), "operation": operation.Index, "applied": false}
@@ -84,7 +87,7 @@ func respondCollaboration(c *gin.Context, value any, err error) {
 	}
 	if err != nil {
 		code := err.Error()
-		if strings.HasSuffix(code, "_version_conflict") || strings.HasSuffix(code, "_head_conflict") || contains([]string{"uncommitted_changes", "pull_request_merged", "pull_request_closed", "workspace_archived", "no_changes", "workspace_head_required", "resolution_stale", "published_history"}, code) {
+		if errors.Is(err, errVersionConflict) || strings.HasSuffix(code, "_version_conflict") || strings.HasSuffix(code, "_head_conflict") || contains([]string{"uncommitted_changes", "pull_request_merged", "pull_request_closed", "workspace_archived", "no_changes", "workspace_head_required", "resolution_stale", "published_history", "lifecycle_impact_conflict"}, code) {
 			auditlog.Fail(c, code)
 			c.JSON(409, gin.H{"error": code, "applied": false})
 			return
@@ -165,9 +168,7 @@ func (h HTTP) registerCollaboration(cat *gin.RouterGroup) {
 		auditlog.Describe(c, auditlog.Detail{TargetType: "workspace", TargetID: c.Param("id"), Changes: map[string]any{"operation_count": len(in.Operations)}})
 		out, err := s.SaveWorkspaceChanges(c.Request.Context(), c.Param("id"), in, *user(c))
 		if err == nil {
-			d := workspaceAuditDetail(out.Workspace)
-			d.Changes["operation_count"] = len(in.Operations)
-			auditlog.Describe(c, d)
+			auditlog.Describe(c, workspaceChangesAuditDetail(out.Workspace, in.Operations))
 		}
 		respondCollaboration(c, out, err)
 	})

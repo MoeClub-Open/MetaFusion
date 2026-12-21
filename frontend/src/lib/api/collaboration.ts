@@ -28,8 +28,11 @@ export interface Workspace {
 }
 export interface WorkspaceOperation {
   target: WorkspaceTarget;
-  action: "create" | "update" | "delete" | "content";
+  action: "create" | "update" | "delete" | "restore" | "merge" | "content";
   id?: string;
+  target_id?: string;
+  expected_version?: number;
+  impact_fingerprint?: string;
   ref?: string;
   document?: unknown;
   patch?: { path: string; value?: unknown; remove?: boolean }[];

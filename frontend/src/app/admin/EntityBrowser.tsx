@@ -7,12 +7,14 @@ import { Columns3, GitCompareArrows, Plus, RefreshCw, Search, X } from "lucide-r
 import { useI18n } from "@/i18n/I18nProvider";
 import { getFieldName, getKindName, resolveKindOptions, useDefinitions } from "@/lib/definitions";
 import { fetchApi } from "@/lib/api";
+import { useAuth } from "@/lib/authContext";
+import { can, CATALOG_ENTITY_EDIT } from "@/lib/permissions";
 import { languageNativeName } from "@/lib/languages";
 import { endpointHint } from "@/lib/linkBrowser";
 import { searchInputLimitProps } from "@/lib/searchQuery";
 import { FieldValue } from "@/components/catalog/TemplateAttributeSections";
 import {
-  DEFAULT_QUERY, PAGE_SIZE, inventoryParams, updateSelection, type InventoryQuery, type InventoryRecord,
+  DEFAULT_QUERY, PAGE_SIZE, inventoryAccess, updateSelection, type InventoryQuery, type InventoryRecord,
 } from "./entityInventory";
 import { InventoryInspector } from "./InventoryInspector";
 
@@ -26,6 +28,8 @@ type BrowserProps = {
 
 export function EntityBrowser({ active, query, onQuery, onMerge }: BrowserProps) {
   const { t, tr, locale } = useI18n();
+  const { user } = useAuth();
+  const { states, state, path } = inventoryAccess(user, query);
   const { definitions, kinds } = useDefinitions();
   const { xl } = Grid.useBreakpoint();
   const [search, setSearch] = useState(query.q);
@@ -54,7 +58,8 @@ export function EntityBrowser({ active, query, onQuery, onMerge }: BrowserProps)
     setData(undefined);
     setFailed(false);
     setPreview(undefined);
-    fetchApi<Page>(`/admin/catalog-entities?${inventoryParams(query)}`, { signal: controller.signal })
+    if (!path) return;
+    fetchApi<Page>(path, { signal: controller.signal })
       .then((page) => {
         if (controller.signal.aborted) return;
         if (!Array.isArray(page.items) || !Number.isFinite(page.total) || typeof page.has_more !== "boolean") throw new Error("invalid_response");
@@ -63,7 +68,7 @@ export function EntityBrowser({ active, query, onQuery, onMerge }: BrowserProps)
       })
       .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, [query, refresh]);
+  }, [path, refresh]);
 
   // 动态列跟随 definitions，不展开后台隐藏字段；隐藏值仍可在原始记录中核查。
   const fieldOptions = useMemo(() => Object.entries(definitions?.fields ?? {})
@@ -120,10 +125,10 @@ export function EntityBrowser({ active, query, onQuery, onMerge }: BrowserProps)
       </h2>
       <div className="flex gap-2">
         <Button onClick={refreshPage} icon={<RefreshCw size={14} />} aria-label={t("common.refresh")} title={t("common.refresh")} />
-        <Link href={query.kind === "all" ? "/new" : `/new?kind=${encodeURIComponent(query.kind)}`}
+        {can(user, CATALOG_ENTITY_EDIT) && <Link href={query.kind === "all" ? "/new" : `/new?kind=${encodeURIComponent(query.kind)}`}
           className="mf-focus inline-flex min-h-8 items-center gap-1 rounded-control bg-primary px-3 text-[13px] font-medium text-primary-foreground">
           <Plus size={15} />{t("catalog.newEntity")}
-        </Link>
+        </Link>}
       </div>
     </header>
     <div className="flex flex-wrap items-center gap-2">
@@ -139,14 +144,14 @@ export function EntityBrowser({ active, query, onQuery, onMerge }: BrowserProps)
       <Select aria-label={t("catalog.kindLabel")} value={query.kind} className="min-w-32 flex-1 sm:flex-none"
         options={[{ value: "all", label: t("catalog.kind.all") }, ...resolveKindOptions(kinds).map((k) => ({ value: k, label: kindName(k) }))]}
         onChange={(kind) => filter({ kind })} />
-      <Select aria-label={t("admin.entities.colStatus")} value={query.state} className="min-w-32 flex-1 sm:flex-none"
-        options={[{ value: "all", label: t("admin.entities.allStates") }, ...["active", "merged", "deleted"].map((state) => ({ value: state, label: statusName(state) }))]}
+      <Select aria-label={t("admin.entities.colStatus")} value={state} disabled={states.length === 1} className="min-w-32 flex-1 sm:flex-none"
+        options={states.map((state) => ({ value: state, label: state === "all" ? t("admin.entities.allStates") : statusName(state) }))}
         onChange={(state) => filter({ state })} />
       <Select mode="multiple" allowClear maxTagCount={0} maxTagPlaceholder={() => t("admin.browser.columns") + " · " + dynamic.length}
         aria-label={t("admin.browser.columns")} placeholder={t("admin.browser.columns")} className="w-40"
         prefix={<Columns3 size={14} />} popupMatchSelectWidth={264} showSearch={{ optionFilterProp: "label" }}
         value={dynamic} options={options} onChange={setExtra} />
-      {(query.q || query.kind !== "all" || query.state !== "all") && <Button type="text" onClick={() => {
+      {(query.q || query.kind !== "all" || state !== states[0]) && <Button type="text" onClick={() => {
         setSearch(""); onQuery(DEFAULT_QUERY);
       }}>{t("admin.browser.reset")}</Button>}
     </div>

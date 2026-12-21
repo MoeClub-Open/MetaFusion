@@ -11,15 +11,20 @@ package catalog
 const (
 	// PermissionEntityEdit 编辑目录实体：维护自己创建的条目，并协作维护公开条目。
 	PermissionEntityEdit = "catalog.entity.edit"
+	// 破坏性动作分别委托，编辑和免审权限不隐含任何下列权限。
+	PermissionEntityDelete   = "catalog.entity.delete"
+	PermissionEntityMerge    = "catalog.entity.merge"
+	PermissionEntityRestore  = "catalog.entity.restore"
+	PermissionRelationDelete = "catalog.relation.delete"
 	// Review applies a sealed commit; bypass permits the submitter's own commit to apply immediately.
 	PermissionReviewManage = "catalog.review.manage"
 	PermissionReviewBypass = "catalog.review.bypass"
-	// PermissionRelationEdit 编辑实体关系：POST/PUT/DELETE /catalog/relations 的路由闸门，
+	// PermissionRelationEdit 控制副本中的关系创建与修改。
 	// 与实体编辑分开。两端细粒度判定（canWriteRelation/canAttachToTarget）仍按实体口径复核。
 	PermissionRelationEdit = "catalog.relation.edit"
 	// PermissionDefinitionsManage 管理动态定义：起草、影响面校验与发布。
 	PermissionDefinitionsManage = "catalog.definitions.manage"
-	// PermissionLifecycleManage 审核与生命周期：删除/合并，以及处置他人的未发布条目。
+	// PermissionLifecycleManage 管理全部生命周期操作和终态记录。
 	PermissionLifecycleManage = "catalog.lifecycle.manage"
 	// PermissionShelvesManage 管理货架：管理端点，以及货架求值时预览未发布条目。
 	PermissionShelvesManage = "catalog.shelves.manage"
@@ -31,6 +36,10 @@ const (
 // catalogPermissionCodes 是本服务声明的全部目录权限码，用于区分治理操作。
 var catalogPermissionCodes = []string{
 	PermissionEntityEdit,
+	PermissionEntityDelete,
+	PermissionEntityMerge,
+	PermissionEntityRestore,
+	PermissionRelationDelete,
 	PermissionReviewManage,
 	PermissionReviewBypass,
 	PermissionRelationEdit,
@@ -48,6 +57,10 @@ func (u User) HasPermission(code string) bool {
 func (u User) Can(code string) bool {
 	if u.IsThirdParty && isGovernanceCode(code) {
 		return false
+	}
+	switch code {
+	case PermissionEntityDelete, PermissionEntityMerge, PermissionEntityRestore, PermissionRelationDelete:
+		return u.HasPermission(code) || u.HasPermission(PermissionLifecycleManage)
 	}
 	return u.HasPermission(code)
 }

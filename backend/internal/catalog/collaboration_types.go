@@ -53,13 +53,17 @@ type WorkspaceCheckout struct {
 	RelationIDs     []string `json:"relation_ids"`
 }
 type WorkspaceOperation struct {
-	Target        string               `json:"target"`
-	Action        string               `json:"action"`
-	ID            string               `json:"id,omitempty"`
-	Ref           string               `json:"ref,omitempty"`
-	Document      json.RawMessage      `json:"document,omitempty"`
-	Patch         []CommitPatch        `json:"patch,omitempty"`
-	ContentChange *CommitContentChange `json:"content_change,omitempty"`
+	TargetID          string               `json:"target_id,omitempty"`
+	ExpectedVersion   *int64               `json:"expected_version,omitempty"`
+	ImpactFingerprint string               `json:"impact_fingerprint,omitempty"`
+	Sources           []Source             `json:"sources,omitempty"`
+	Target            string               `json:"target"`
+	Action            string               `json:"action"`
+	ID                string               `json:"id,omitempty"`
+	Ref               string               `json:"ref,omitempty"`
+	Document          json.RawMessage      `json:"document,omitempty"`
+	Patch             []CommitPatch        `json:"patch,omitempty"`
+	ContentChange     *CommitContentChange `json:"content_change,omitempty"`
 }
 type WorkspaceChanges struct {
 	ExpectedVersion int64                `json:"expected_version"`

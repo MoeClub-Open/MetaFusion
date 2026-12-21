@@ -356,6 +356,50 @@ func TestOpenAPIDefinitionsResponseIncludesKinds(t *testing.T) {
 	}
 }
 
+func TestOpenAPILifecycleImpactContract(t *testing.T) {
+	doc := OpenAPI()
+	paths := doc["paths"].(map[string]any)
+	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
+	if paths["/catalog/entities/{id}/lifecycle"] != nil || schemas["LifecycleEdit"] != nil {
+		t.Fatal("retired direct lifecycle API remains documented")
+	}
+	get := paths["/catalog/entities/{id}/lifecycle-impact"].(map[string]any)["get"].(map[string]any)
+	if get["security"] == nil || get["requestBody"] != nil || !strings.Contains(encode(get["responses"].(map[string]any)["200"]), "LifecycleImpact") {
+		t.Fatal("lifecycle preview needs an authenticated GET with a typed response")
+	}
+	params := map[string]map[string]any{}
+	for _, raw := range get["parameters"].([]any) {
+		p := raw.(map[string]any)
+		params[p["name"].(string)] = p
+	}
+	if params["id"]["required"] != true || params["action"]["required"] != true || params["target_id"] == nil || params["limit"] == nil || params["offset"] == nil || params["page"] == nil {
+		t.Fatalf("lifecycle preview query: %+v", params)
+	}
+	response := schemas["LifecycleImpact"].(map[string]any)
+	for _, field := range []string{"entity_id", "version", "action", "fingerprint", "blocked", "items", "total", "limit", "offset"} {
+		if !requiredSet(response["required"])[field] || response["properties"].(map[string]any)[field] == nil {
+			t.Fatalf("missing lifecycle preview field: %s", field)
+		}
+	}
+	operation := schemas["WorkspaceOperation"].(map[string]any)["properties"].(map[string]any)
+	for _, field := range []string{"target_id", "expected_version", "impact_fingerprint", "sources"} {
+		if operation[field] == nil {
+			t.Fatalf("missing lifecycle operation field: %s", field)
+		}
+	}
+	for _, action := range []string{"delete", "merge", "restore"} {
+		if !requiredSet(operation["action"].(map[string]any)["enum"])[action] || !requiredSet(params["action"]["schema"].(map[string]any)["enum"])[action] {
+			t.Fatalf("missing lifecycle action: %s", action)
+		}
+	}
+	changes := paths["/catalog/workspaces/{id}/changes"].(map[string]any)["put"].(map[string]any)
+	for _, code := range []string{PermissionEntityDelete, PermissionEntityMerge, PermissionEntityRestore, PermissionRelationDelete} {
+		if !strings.Contains(changes["description"].(string), code) {
+			t.Fatalf("missing operation permission: %s", code)
+		}
+	}
+}
+
 func TestOpenAPIWorkspaceFieldConflicts(t *testing.T) {
 	doc := OpenAPI()
 	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)

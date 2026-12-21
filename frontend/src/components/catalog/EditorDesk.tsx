@@ -1,5 +1,7 @@
 "use client";
 
+import { changeOperation } from "@/lib/lifecycle";
+
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "antd";
 import { ArrowUpRight, Check, ChevronRight, FilePenLine, FileText, FolderGit2, GitCompare, Images,
@@ -191,7 +193,7 @@ export function EditorDesk({ editorId, entity, baseline, workspace, assetContext
               title={`${t("collaboration.viewDiff")} · ${label} · ${obj.id}`}>
               <GitCompare size={14} aria-hidden />
               <span className="flex-1 truncate">{label}</span>
-              <span className="text-xs text-text-muted">{t(!obj.document ? "collaboration.deleted" : !obj.committed ? "collaboration.created" : "collaboration.modified")}</span>
+              <span className="text-xs text-text-muted">{t(changeOperation(obj.committed, obj.document))}</span>
             </button>;
           })}
           <a className="inline-flex items-center gap-1 py-1 font-medium text-primary hover:underline" href={`/workspaces/${workspace.id}`}>

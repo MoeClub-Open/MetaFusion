@@ -30,6 +30,25 @@ func TestRespondCollaborationOperationErrorIncludesIndex(t *testing.T) {
 	}
 }
 
+func TestRespondCollaborationLifecycleConflict(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, cause := range []error{errVersionConflict, errors.New("lifecycle_impact_conflict")} {
+		// 保存时带操作序号，推送和 PR 合入时针对整个提交返回同一冲突码。
+		for _, tc := range []struct {
+			err       error
+			operation any
+		}{{&commitOperationError{Index: 2, Cause: cause}, float64(2)}, {cause, nil}} {
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			respondCollaboration(c, nil, tc.err)
+			var body map[string]any
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != 409 || body["error"] != cause.Error() || body["applied"] != false || body["operation"] != tc.operation {
+				t.Fatalf("lifecycle guard: %d %s %v", w.Code, w.Body.String(), err)
+			}
+		}
+	}
+}
+
 func TestRespondCollaborationConflictCarriesThreeVersions(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	w := httptest.NewRecorder()

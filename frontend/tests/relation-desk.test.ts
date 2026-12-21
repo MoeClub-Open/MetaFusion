@@ -4,7 +4,7 @@ import type { Workspace, WorkspaceObject, WorkspaceOperation } from "../src/lib/
 import { emptyEntity } from "../src/components/catalog/api";
 import { stageEditingWorkspace } from "../src/lib/catalogCommits";
 import {
-  loadEditorRelations, prepareRelationWrite, relationMove, relationPeers, relationSearchText, relationWorkspaceItems,
+  canRemoveRelation, loadEditorRelations, prepareRelationWrite, relationMove, relationPeers, relationSearchText, relationWorkspaceItems,
 } from "../src/components/editor/relationDesk";
 
 const row = (id: string, position = 0) => ({
@@ -19,6 +19,25 @@ const copy = (objects: WorkspaceObject[], version = 2): Workspace => ({
   base_commit_id: null, head_commit_id: null, dirty_count: 0, pending_commits: 0, created_at: "", updated_at: "",
 });
 const remove = (id: string): WorkspaceOperation => ({ target: "relation", action: "delete", id });
+
+test("undoing a workspace addition requires edit, removing a published relation requires delete", () => {
+  const additions = { ...tracked("added", 0), base: null, committed: null, dirty: true };
+  const projected = relationWorkspaceItems(copy([
+    additions, { ...additions, id: "committed", committed: row("committed"), dirty: false },
+    tracked("checked-out"), tracked("missing-version", 0),
+  ]), "work", [row("main")]);
+  assert.equal(projected.length, 5);
+  for (const item of projected) {
+    const addition = ["added", "committed"].includes(item.id);
+    assert.equal(canRemoveRelation(item, true, false, "active"), addition, item.id);
+    assert.equal(canRemoveRelation(item, false, true, "active"), !addition, item.id);
+    assert.equal(canRemoveRelation(item, false, false, "active"), false);
+    assert.equal(canRemoveRelation(item, true, true, "active"), true);
+    for (const peerState of [undefined, "deleted", "merged"]) {
+      assert.equal(canRemoveRelation(item, false, true, peerState), false);
+    }
+  }
+});
 
 test("editor reads semantic relations without checking them out and omits indirect references", async () => {
   const original = globalThis.fetch;

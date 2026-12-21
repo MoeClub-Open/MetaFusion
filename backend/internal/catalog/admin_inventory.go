@@ -66,9 +66,14 @@ func adminEntityInventoryWhere(in AdminEntityInventoryQuery) (string, []any, err
 	return strings.Join(where, " AND "), args, nil
 }
 
+// 恢复权限只允许显式查询回收站。不能省略 state 后再做结果过滤，否则总数会泄漏其它状态。
+func canListAdminState(state string, u *User) bool {
+	return u != nil && (u.Can(PermissionLifecycleManage) || state == "deleted" && u.Can(PermissionEntityRestore))
+}
+
 func (s *Store) ListAdminEntities(ctx context.Context, in AdminEntityInventoryQuery, u *User) (AdminEntityInventory, error) {
 	out := AdminEntityInventory{Items: []Entity{}, Limit: in.Limit, Offset: in.Offset}
-	if u == nil || !u.Can(PermissionLifecycleManage) {
+	if !canListAdminState(in.State, u) {
 		return out, errForbidden
 	}
 	where, args, err := adminEntityInventoryWhere(in)
@@ -107,7 +112,9 @@ func (s *Store) ListAdminEntities(ctx context.Context, in AdminEntityInventoryQu
 	rows.Close()
 	// Use the shared structural reader and authoritative visibility columns,
 	// rather than returning the embedded document as a separate entity model.
-	entities, err := getManyFrom(ctx, tx, ids, u)
+	entities, err := getManyMatching(ctx, tx, ids, u, func(e Entity, viewer *User) bool {
+		return canListAdminState(e.State, viewer)
+	})
 	if err != nil {
 		return out, err
 	}
@@ -121,9 +128,10 @@ func (s *Store) ListAdminEntities(ctx context.Context, in AdminEntityInventoryQu
 }
 
 func (h HTTP) registerAdminInventory(api *gin.RouterGroup) {
-	admin := api.Group("/admin", attachUser(h.Store), required(PermissionLifecycleManage))
-	admin.GET("/catalog-entities", func(c *gin.Context) {
-		if err := validateTextQuery(c, "state", "kind", "q"); err != nil {
+	admin := api.Group("/admin", attachUser(h.Store))
+	admin.GET("/catalog-entities", required(PermissionEntityRestore), func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		if err := versionTextQuery(c, "state", "kind", "q", "limit", "offset", "page"); err != nil {
 			respond(c, nil, err)
 			return
 		}

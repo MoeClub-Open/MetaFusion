@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { canUseCatalogAdminTab } from "../src/lib/catalogAdminNavigation";
+import { canEnterAdmin, canEnterCatalogConsole } from "../src/lib/permissions";
 
 const user = (permissions: string[]) => ({ id: "fixture", username: "fixture", permissions });
 
@@ -27,7 +28,22 @@ test("lifecycle and wildcard grants expose their corresponding management work",
   for (const section of ["overview", "reviews", "definitions", "shelves", "merge"] as const) assert.ok(canUseCatalogAdminTab(user(["*"]), section));
 });
 
-test("all-state records require lifecycle management", () => {
+test("single lifecycle grants expose only their own workspaces", () => {
+  for (const [code, allowed] of [
+    ["catalog.entity.delete", ["entities"]],
+    ["catalog.entity.restore", ["entities"]],
+    ["catalog.entity.merge", ["entities", "merge"]],
+    ["catalog.relation.delete", ["relations"]],
+  ] as [string, string[]][]) {
+    const operator = user([code]);
+    assert.ok(canEnterAdmin(operator) && canEnterCatalogConsole(operator));
+    for (const tab of ["overview", "entities", "relations", "merge", "definitions", "reviews", "exchange", "assistant"] as const) {
+      assert.equal(canUseCatalogAdminTab(operator, tab), allowed.includes(tab), code + " " + tab);
+    }
+  }
+});
+
+test("unrelated grants cannot manage entities", () => {
   for (const permissions of [["catalog.definitions.manage"], ["catalog.review.manage"], ["catalog.shelves.manage"], ["assistant.manage"], []]) {
     for (const section of ["entities"] as const) assert.equal(canUseCatalogAdminTab(user(permissions), section), false);
   }

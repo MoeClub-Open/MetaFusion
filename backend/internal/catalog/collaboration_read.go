@@ -541,6 +541,12 @@ func pullRequestFrom(ctx context.Context, q queryer, id string, u User, lock boo
 	if !allowed {
 		return PullRequest{}, sql.ErrNoRows
 	}
+	return loadPullRequestChanges(ctx, q, p, u)
+}
+
+// 只用于已通过读取授权或本事务刚合入的 PR。
+func loadPullRequestChanges(ctx context.Context, q queryer, p PullRequest, u User) (PullRequest, error) {
+	var err error
 	p.Commits, err = pullRequestCommitsFrom(ctx, q, p)
 	if err != nil {
 		return PullRequest{}, err

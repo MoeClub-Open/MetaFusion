@@ -10,7 +10,6 @@ import (
 )
 
 type versionCommitMetaKey struct{}
-type versionRestoreKey struct{}
 type versionAssetSourceKey struct{}
 type versionAssetSourcesKey struct{}
 type versionCommitMeta struct {

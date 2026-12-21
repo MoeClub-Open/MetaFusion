@@ -25,7 +25,7 @@ func visibleVersionDocuments(ctx context.Context, q queryer, documents []version
 		}
 		if e.Kind == "track" {
 			if len(e.Contents) == 0 {
-				*doc.raw = json.RawMessage(encode(e))
+				*doc.raw = lifecycleDocument(e, lifecycleOf(*doc.raw))
 			} else {
 				tracks[strconv.Itoa(i)] = e
 			}
@@ -36,7 +36,7 @@ func visibleVersionDocuments(ctx context.Context, q queryer, documents []version
 	}
 	for key, e := range tracks {
 		i, _ := strconv.Atoi(key)
-		*documents[i].raw = json.RawMessage(encode(e))
+		*documents[i].raw = lifecycleDocument(e, lifecycleOf(*documents[i].raw))
 	}
 	return nil
 }

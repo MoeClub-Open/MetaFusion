@@ -37,7 +37,6 @@ func AuditActions() map[string]string {
 		"POST /api/catalog/pull-requests":            "pull_request.created",
 		"PATCH /api/catalog/pull-requests/:id":       "pull_request.updated",
 		"POST /api/catalog/pull-requests/:id/merge":  "pull_request.merged",
-		"POST /api/catalog/entities/:id/lifecycle":   "entity.lifecycle_changed",
 		"PUT /api/catalog/me/home-preferences":       "preference.home_updated",
 		"PUT /api/catalog/me/content-preferences":    "preference.content_updated",
 		"PUT /api/admin/catalog-definitions":         "definition.updated",
@@ -161,17 +160,25 @@ func summaryFields(names []string, before, after []string) map[string]any {
 	return out
 }
 
-// entityChangeDetail 是实体变更摘要：只记 kind / state / title（契约要求的最少信息，
-// 题名可读且不算敏感），不塞整份 attributes——体积与脱敏都不可控。
-func entityChangeDetail(before, after *Entity) map[string]any {
-	var b, a []string
-	if before != nil {
-		b = []string{before.Kind, before.State, before.Title}
+// 保存时只审计操作意图和对象 ID。实际生效与否看推送或 PR 合入及目录修订。
+func workspaceChangesAuditDetail(w Workspace, ops []WorkspaceOperation) auditlog.Detail {
+	d := workspaceAuditDetail(w)
+	d.Changes["operation_count"] = len(ops)
+	var actions []any
+	for _, op := range ops {
+		switch op.Action {
+		case "delete", "merge", "restore":
+			action := map[string]any{"target": op.Target, "id": op.ID, "action": op.Action}
+			if op.Action == "merge" {
+				action["merge_target_id"] = op.TargetID
+			}
+			actions = append(actions, action)
+		}
 	}
-	if after != nil {
-		a = []string{after.Kind, after.State, after.Title}
+	if len(actions) > 0 {
+		d.Changes["lifecycle_operations"] = actions
 	}
-	return summaryFields([]string{"kind", "state", "title"}, b, a)
+	return d
 }
 
 // relationChangeDetail 是关系变更摘要。关系的 type/source_id/target_id 在服务端是**不可变**的

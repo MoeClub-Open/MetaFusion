@@ -31,7 +31,6 @@ func TestProtectedRouteGates(t *testing.T) {
 	// 持另一个目录码：能证明被拒的原因是"缺这个码"，而不是"没有权限声明"。
 	otherCode := &User{ID: "u-other", Permissions: []string{PermissionEntityEdit}}
 	reviewer := &User{ID: "u-review", Permissions: []string{PermissionReviewManage}}
-	lifecycleUser := &User{ID: "u-lifecycle", Permissions: []string{PermissionLifecycleManage}}
 	wildcard := &User{ID: "u-admin", Permissions: []string{permissionWildcard}}
 	id := "00000000-0000-0000-0000-000000000001"
 
@@ -43,7 +42,6 @@ func TestProtectedRouteGates(t *testing.T) {
 		wantDenied string // 无码/匿名时的期望错误码
 	}{
 		{"pull request merge", http.MethodPost, "/api/catalog/pull-requests/" + id + "/merge", reviewer, ""},
-		{"entity lifecycle", http.MethodPost, "/api/catalog/entities/" + id + "/lifecycle", lifecycleUser, ""},
 	} {
 		// 匿名：401（未登录）与 403（无权限）必须是两个状态，前端据此决定跳登录还是提示无权限。
 		w := httptest.NewRecorder()
@@ -68,7 +66,29 @@ func TestProtectedRouteGates(t *testing.T) {
 	}
 }
 
-// 这里的闸门是目录自己的 required()/AdminGate 语义：用真实验签器与真实令牌跑端到端。
+func TestLifecycleImpactRouteGates(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const base = "/api/catalog/entities/00000000-0000-0000-0000-000000000001/lifecycle"
+	admin := &User{ID: "u-admin", Permissions: []string{permissionWildcard}}
+	for _, tc := range []struct {
+		method, suffix string
+		user           *User
+		want           int
+	}{
+		{http.MethodPost, "", admin, http.StatusNotFound},
+		{http.MethodGet, "-impact?action=delete", nil, http.StatusUnauthorized},
+		{http.MethodGet, "-impact?action=delete&action=restore", admin, http.StatusBadRequest},
+		{http.MethodGet, "-impact?action=delete&limit=101", admin, http.StatusBadRequest},
+		{http.MethodGet, "-impact?action=delete&offset=-1", admin, http.StatusBadRequest},
+		{http.MethodGet, "-impact?action=delete&page=1&offset=0", admin, http.StatusBadRequest},
+	} {
+		w := httptest.NewRecorder()
+		gateEngine(tc.user).ServeHTTP(w, httptest.NewRequest(tc.method, base+tc.suffix, nil))
+		if w.Code != tc.want {
+			t.Fatalf("%s %s: got %d %s; want %d", tc.method, base+tc.suffix, w.Code, w.Body.String(), tc.want)
+		}
+	}
+}
 
 // resetPreviewBucket 清掉预览路由的限流计数：限流桶是进程级全局状态，
 // 用例之间共享配额会让断言依赖执行顺序。

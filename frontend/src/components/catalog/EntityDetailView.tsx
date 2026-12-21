@@ -63,7 +63,6 @@ import { AggregateRelationList, useAggregateRelations } from "@/components/catal
 import { EntityActionToolbar } from "@/components/entity/EntityActionToolbar";
 import { EntityArticle } from "./EntityArticle";
 import { ARTICLE_ANCHOR_TABS } from "@/lib/catalogArticle";
-import { EntityMergeModal } from "@/components/editor/EntityMergeModal";
 import { WorkContentDirectory, hasWorkDirectoryContent, useWorkDirectoryData } from "@/components/work/WorkContentDirectory";
 import { WorkReleasesSection } from "@/components/entity/WorkReleasesSection";
 import { InclusionContents } from "./InclusionContents";
@@ -185,9 +184,7 @@ export function EntityDetailView({ id }: { id: string }) {
   const error = isCurrentRead ? readError : "";
   const [readProjectionFailed, setProjectionFailed] = useState(false);
   const projectionFailed = isCurrentRead && readProjectionFailed;
-  const [editing, setEditing] = useState(searchParams.get("edit") === "1");
-  // 八种实体共用编辑与合并，公共变更记录集中在历史页签。
-  const [isMergeOpen, setIsMergeOpen] = useState(false);
+  const editing = searchParams.get("edit") === "1";
   // 作品内容目录：hook 必须无条件调用（早期 return 之前），非作品实体传空 id 时不发请求。
   const directoryData = useWorkDirectoryData(entity?.kind === "work" ? entity.id || id : "");
   // 聚合关系（内容结构的一部分）：在详情页层取数，标签计数和面板共用同一份数据。
@@ -1087,14 +1084,13 @@ export function EntityDetailView({ id }: { id: string }) {
       <div className="min-h-screen relative flex flex-col overflow-clip">
         <PageContainer width="workspace" className="sticky top-[var(--mf-header-h)] z-30 bg-surface/90 backdrop-blur-md border-b border-line py-2.5 flex items-center justify-between gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setEditing(false)}
+            <Link
+              href={`/catalog/${id}`}
               className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control border border-line text-xs font-medium text-text-body hover:bg-surfaceHover transition-colors cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
               <span>{t("entity.detail.backToDetail")}</span>
-            </button>
+            </Link>
             <span className="shrink-0 font-mono text-xs text-text-muted">/</span>
             <span className="min-w-0 font-medium text-xs text-text-strong truncate max-w-md">
               {title(entity, locale, titleOrder)}
@@ -1329,8 +1325,9 @@ export function EntityDetailView({ id }: { id: string }) {
             <div className="flex flex-wrap items-center gap-2">
               {/* 公共历史统一放在“历史变更”页签。 */}
               <EntityActionToolbar
-                onEdit={() => setEditing(true)}
-                onMerge={() => setIsMergeOpen(true)}
+                source={{ ...entity, id: entity.id || id }}
+                historical={!!activeAsOf}
+                workspaceId={searchParams.get("workspace")}
                 entityTypeLabel={kindLabel(entity.kind)}
               >
                 <FavoriteButton targetType={entity.kind as FavoriteTargetType} targetId={entity.id || id} />
@@ -1670,7 +1667,7 @@ export function EntityDetailView({ id }: { id: string }) {
                   </div>
                 )}
                 <InclusionContents contents={entity.contents} expressions={inclusionExpressions.expressions} loading={inclusionExpressions.loading} />
-                {entity.kind === "track" && <TrackContentEditor track={entity} workspaceId={searchParams.get("workspace") || undefined}/>}
+                {!activeAsOf && entity.kind === "track" && <TrackContentEditor track={entity} workspaceId={searchParams.get("workspace") || undefined}/>}
                 {directTracks.length > 0 && <TrackDirectory tracks={directTracks} expressions={inclusionExpressions.expressions} loading={inclusionExpressions.loading} titleOrder={titleOrder} />}
                 {mediums.length > 0 && (
                   <div className="space-y-4">
@@ -2096,12 +2093,6 @@ export function EntityDetailView({ id }: { id: string }) {
         </div>
       </PageShell>
 
-      <EntityMergeModal
-        isOpen={isMergeOpen}
-        onClose={() => setIsMergeOpen(false)}
-        targetType={entity.kind}
-        sourceEntity={{ ...entity, id: entity.id || id, title: entity.title || "" }}
-      />
     </div>
   );
 }

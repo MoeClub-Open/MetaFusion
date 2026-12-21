@@ -6,11 +6,18 @@ import { loadEntityRelationships, type EntityLinksPage } from "@/lib/catalogRela
 export interface EditorRelation {
   id: string;
   version: number;
+  /** 从工作副本基线派生，只用于区分撤销新增与删除正式关系。 */
+  workspaceCreated?: boolean;
   type: string;
   source_id: string;
   target_id: string;
   position?: number;
   attributes?: Record<string, any>;
+}
+
+// 当前端点由编辑器入口校验。正式关系要求对端也处于活动状态。
+export function canRemoveRelation(row: EditorRelation, canWrite: boolean, canDelete: boolean, peerState: string | undefined): boolean {
+  return row.workspaceCreated ? canWrite : canDelete && peerState === "active";
 }
 
 /** 编辑器只操作直接语义关系。排序与副本投影需要完整的同类同向集合，分批读取，不预签出。 */
@@ -29,7 +36,8 @@ export function relationWorkspaceItems(current: Workspace, entityId: string, mai
     projected.delete(object.id);
     const relation = object.document as unknown as EditorRelation | null;
     if (relation && direct(relation)) {
-      projected.set(object.id, { ...relation, id: object.id, version: object.base_version });
+      projected.set(object.id, { ...relation, id: object.id, version: object.base_version,
+        workspaceCreated: object.base === null && object.base_version === 0 });
     }
   }
   return [...projected.values()].sort((a, b) => (a.position || 0) - (b.position || 0) || a.id.localeCompare(b.id));

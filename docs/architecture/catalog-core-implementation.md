@@ -182,8 +182,12 @@ pictures[] 是追加式有序数组，数组顺序决定默认展示顺序，首
 
 模板 match 使用 exists/equals/contains 的 AND，priority 决定顺序，同最高优先级冲突回到通用布局。缺少 match 不参与自动选择但可手工选用，显式 [] 是该 kind 的兜底模板。blocks 是受支持区块的有序列表，缺省继承布局，[] 隐藏可选区块；固定事实和修订入口保持可读。creation_form 仅描述内容与选择模板，不改变身份或字段权限。
 
-目录后台按权限展示工作面：definitions、extdb、ratelimits 需 catalog.definitions.manage，shelves 需 catalog.shelves.manage，reviews、merge 需 catalog.lifecycle.manage。无权 hash 不挂载对应组件；统计只由生命周期管理员请求。其它工作面仍按管理台准入与具体端点授权。
+目录后台按权限展示工作面。definitions、extdb 和 publicSources 使用 `catalog.definitions.manage`，shelves 使用 `catalog.shelves.manage`，reviews 使用 `catalog.review.manage`。限流配置按目录和互动服务分别授权。无权访问的标签不挂载对应组件，统计只由生命周期管理员请求。
 
-审核使用实际查看过的版本，回读发现变化先报冲突；合并先展示双方名称、标识、层级、版本和方向，再调用 lifecycle，源版本仍受乐观锁约束。成功、失败与空列表分开显示，提交期间阻止重复操作。
+实体退役、合并、恢复与正式关系删除分别使用 `catalog.entity.delete`、`catalog.entity.merge`、`catalog.entity.restore` 和 `catalog.relation.delete`。站内 `catalog.lifecycle.manage` 覆盖这四项。API Key 与 MCP 连接按项委托，编辑与免审权限均不授予上述操作。仅具恢复权的用户通过管理列表显式查询 `state=deleted`，不开放其他终态记录。撤销尚未合入的新增对象沿用编辑权限。
+
+实体操作先通过 `GET /api/catalog/entities/:id/lifecycle-impact` 分页核对关联影响。保存工作副本时服务端计算完整影响并冻结在 `_lifecycle`，普通文档和字段补丁不能声明该字段。提交和 PR 展示冻结内容。合入前重新校验权限、版本及完整影响，涉及同一批编辑时先删除明确指定的关系并写入普通编辑，再执行实体操作。新增的未预览级联会使整个事务回滚。审核人必须同时持有审核权限和相应操作权限。
+
+退役保留实体身份和正式历史。结构依赖及其他记录中的引用会阻止退役，端点关系逐条写入删除修订、来源提交和 outbox。恢复以当前退役版本对应的正式提交前像为准，保留原 ID 并重验结构、定义及关系冲突。独立删除的关系不随实体恢复。缺少完整前像或已合并为重定向的记录不可恢复。
 
 主前端 `/catalog` 使用 CatalogProvider，根布局不挂全局播放器；资源、社区和个人记录动态导入，按能力声明再请求自己的服务。外围服务的数据与调用边界只维护于[拆分契约](./service-split-migration.md)。

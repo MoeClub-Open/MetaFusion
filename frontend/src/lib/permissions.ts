@@ -16,8 +16,13 @@ import {
   AUTH_SETTINGS_MANAGE,
   AUTH_USERS_MANAGE,
   CATALOG_DEFINITIONS_MANAGE,
+  CATALOG_ENTITY_DELETE,
   CATALOG_ENTITY_EDIT,
+  CATALOG_ENTITY_MERGE,
+  CATALOG_ENTITY_RESTORE,
   CATALOG_LIFECYCLE_MANAGE,
+  CATALOG_RELATION_DELETE,
+  CATALOG_RELATION_EDIT,
   CATALOG_REVIEW_MANAGE,
   CATALOG_REVIEW_BYPASS,
   CATALOG_SHELVES_MANAGE,
@@ -41,8 +46,12 @@ export {
   AUTH_SETTINGS_MANAGE,
   AUTH_USERS_MANAGE,
   CATALOG_DEFINITIONS_MANAGE,
+  CATALOG_ENTITY_DELETE,
   CATALOG_ENTITY_EDIT,
+  CATALOG_ENTITY_MERGE,
+  CATALOG_ENTITY_RESTORE,
   CATALOG_LIFECYCLE_MANAGE,
+  CATALOG_RELATION_DELETE,
   CATALOG_REVIEW_MANAGE,
   CATALOG_REVIEW_BYPASS,
   CATALOG_RELATION_EDIT,
@@ -58,6 +67,10 @@ export {
 
 type AnyUser = Pick<User, "id"> & Partial<Pick<User, "permissions" | "groups">>;
 
+// 与目录 User.Can 保持一致。生命周期管理可拆分委托这四项，反向不成立。
+export const ENTITY_LIFECYCLE_CODES = [CATALOG_ENTITY_DELETE, CATALOG_ENTITY_MERGE, CATALOG_ENTITY_RESTORE] as const;
+export const CATALOG_LIFECYCLE_CODES: readonly string[] = [...ENTITY_LIFECYCLE_CODES, CATALOG_RELATION_DELETE];
+
 /**
  * can 判定"这个用户持有某个权限码吗"。
  *
@@ -66,7 +79,8 @@ type AnyUser = Pick<User, "id"> & Partial<Pick<User, "permissions" | "groups">>;
 export function can(user: AnyUser | null | undefined, code: string): boolean {
   if (!user) return false;
   const perms = user.permissions || [];
-  return perms.includes("*") || perms.includes(code);
+  return perms.includes("*") || perms.includes(code) ||
+    (perms.includes(CATALOG_LIFECYCLE_MANAGE) && CATALOG_LIFECYCLE_CODES.includes(code));
 }
 
 /**
@@ -75,7 +89,7 @@ export function can(user: AnyUser | null | undefined, code: string): boolean {
  * 服务端签发时拒绝 * 与所有以 .manage 结尾的权限；前端不提供这些必然被拒的选项。
  * 本人持有 * 时展开为允许委托的具体码，其余权限按 can() 的持有码语义选择。
  * 本实例自定义的非管理码不在生成物里也照样列出。
- * 这里只用于新建选择器，不裁剪既有 PAT 的 scopes，也不改变站内 can() 判定。
+ * 只提供新建和编辑选择器的可选项，不裁剪既有 PAT 的 scopes。
  */
 export function grantablePermissionCodes(user: AnyUser | null | undefined): string[] {
   if (!user) return [];
@@ -84,7 +98,7 @@ export function grantablePermissionCodes(user: AnyUser | null | undefined): stri
   const delegable = (code: string) => code !== "*" && code !== MCP_CONNECT && code !== CATALOG_REVIEW_BYPASS && !code.endsWith(".manage");
   if (perms.includes("*")) return known.filter(delegable);
   if (perms.length > 0) {
-    const listed = known.filter((code) => delegable(code) && perms.includes(code));
+    const listed = known.filter((code) => delegable(code) && can(user, code));
     const custom = perms.filter((code) => delegable(code) && !known.includes(code));
     return [...listed, ...custom];
   }
@@ -104,7 +118,10 @@ export const CATALOG_CONSOLE_CODES = [
   CATALOG_SHELVES_MANAGE,
   CATALOG_LIFECYCLE_MANAGE,
   CATALOG_REVIEW_MANAGE,
- ] as const;
+] as const;
+
+// 单项操作权限仅开放相应的工作面，不授予总览、交换等其他治理入口。
+const catalogEntryCodes = [...CATALOG_CONSOLE_CODES, ...CATALOG_LIFECYCLE_CODES];
 
 /** 账号域控制台的准入码，与 metafusion-auth/admin 的 SECTION_PERMISSIONS 同集合。 */
 export const ACCOUNT_CONSOLE_CODES = [
@@ -128,7 +145,7 @@ export const STORAGE_CONSOLE_CODES = [STORAGE_ASSET_MODERATE] as const;
 
 /** 能否进入目录控制台（`/admin` 的工作面）。 */
 export function canEnterCatalogConsole(user: AnyUser | null | undefined): boolean {
-  return CATALOG_CONSOLE_CODES.some((code) => can(user, code));
+  return catalogEntryCodes.some((code) => can(user, code));
 }
 
 /**
@@ -139,14 +156,20 @@ export function canEnterCatalogConsole(user: AnyUser | null | undefined): boolea
  * 这里只控制管理中心入口；各域工作面仍各自按权限码隔离。
  */
 export function canEnterAdmin(user: AnyUser | null | undefined): boolean {
-  return [...CATALOG_CONSOLE_CODES, ...ACCOUNT_CONSOLE_CODES, ...COMMUNITY_CONSOLE_CODES, ...STORAGE_CONSOLE_CODES].some((code) => can(user, code));
+  return [...catalogEntryCodes, ...ACCOUNT_CONSOLE_CODES, ...COMMUNITY_CONSOLE_CODES, ...STORAGE_CONSOLE_CODES].some((code) => can(user, code));
 }
 
-/** 能否编辑这个实体：审核/生命周期码放行一切；编辑码放行（含协作维护已发布条目）；否则只能改自己的草稿。 */
+/** 与目录 canEditEntity 一致，审核权和单项生命周期权限不附带实体编辑权。 */
 export function canEditEntity(user: AnyUser | null | undefined, entity: { state?: string; created_by?: string } | null | undefined): boolean {
   if (!user || !entity) return false;
   if (entity.state === "deleted" || entity.state === "merged") return false;
   if (can(user, CATALOG_LIFECYCLE_MANAGE)) return true;
   if (can(user, CATALOG_ENTITY_EDIT)) return true;
-  return entity.created_by === user.id;
+  return !!entity.created_by && entity.created_by === user.id;
+}
+
+/** 删除正式关系独立授权，新增或修改仍需能编辑当前端点。 */
+export function canUseRelationEditor(user: AnyUser | null | undefined, entity: { state?: string; created_by?: string } | null | undefined): boolean {
+  if (entity?.state !== "active") return false;
+  return can(user, CATALOG_RELATION_DELETE) || (can(user, CATALOG_RELATION_EDIT) && canEditEntity(user, entity));
 }

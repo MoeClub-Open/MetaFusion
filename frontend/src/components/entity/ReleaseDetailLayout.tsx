@@ -7,7 +7,8 @@ import { api, Entity, type Relation, mapLimit, title as entityTitle } from "@/co
 import { useI18n } from "@/i18n/I18nProvider";
 import { useAuth } from "@/lib/authContext";
 import { isAdultEntity, useAdultContentMode } from "@/lib/adultContent";
-import { can, canEditEntity, CATALOG_RELATION_EDIT } from "@/lib/permissions";
+import { canEditEntity, canUseRelationEditor } from "@/lib/permissions";
+import { EntityActionToolbar } from "./EntityActionToolbar";
 import {
   useDefinitions,
   getKindName,
@@ -532,7 +533,7 @@ export default function ReleaseDetailLayout() {
     return merged;
   }, [activeAsOf, releaseRels]);
 
-  const editResponsibilities = !activeAsOf && canEditEntity(user, release) && can(user, CATALOG_RELATION_EDIT);
+  const editResponsibilities = !activeAsOf && canUseRelationEditor(user, release);
   const responsibilities = useMemo(() => RELEASE_RESPONSIBILITIES.map((type) => ({
     type, facts: releaseAgentFacts(type, activeAsOf, releaseRels, locale, titleOrder, editResponsibilities),
   })), [activeAsOf, releaseRels, locale, titleOrder, editResponsibilities]);
@@ -1163,6 +1164,8 @@ export default function ReleaseDetailLayout() {
                   );
                 })}
               </dl>
+              <EntityActionToolbar source={{ ...release, id: release.id || releaseId }} historical={!!activeAsOf}
+                entityTypeLabel={getKindName(kinds, release.kind, locale, t("catalog.kind.release"))} />
               {!activeAsOf && releaseRelError && (
                 <p role="alert" className="flex gap-2 text-xs text-warn">
                   {t("editor.relation.loadFailed")}

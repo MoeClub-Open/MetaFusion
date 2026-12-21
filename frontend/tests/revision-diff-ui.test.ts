@@ -67,6 +67,29 @@ test("visual diff keeps creation, deletion and relation previews readable withou
   }
 });
 
+test("workspace and PR diffs render frozen lifecycle effects and keep the complete operation in code", () => {
+  const before = { id: "source", kind: "work", title: "Song" };
+  for (const [action, label] of [["delete", "删除实体"], ["merge", "实体合并"], ["restore", "恢复实体"]]) {
+    const after = { ...before, _lifecycle: {
+      action, expected_version: 5, impact_fingerprint: "frozen-copy",
+      ...(action === "merge" ? { target_id: "destination" } : {}),
+      items: [{ target: "relation", kind: "includes", action: action === "merge" ? "rewrite" : action,
+        title: "Album → Song", id: "edge-id", version: 4 }],
+    } };
+    const component = createElement(RevisionVisualDiff, { before, after, definitions, oldLabel: "base", newLabel: "PR", allowOps: true });
+    const zh = renderToStaticMarkup(createElement(I18nProvider, { initialLocale: "zh-CN", children: component }));
+    const en = render(component);
+    assert.ok(zh.includes(label));
+    assert.ok(en.includes("Affected records (1)"));
+    for (const html of [zh, en]) {
+      assert.ok(html.includes("edge-id") && html.includes("Album → Song"));
+      assert.equal(html.includes("destination"), action === "merge");
+      assert.doesNotMatch(html, /impact_fingerprint|frozen-copy|\[object Object\]/);
+    }
+    assert.match(buildRevisionDiff(before, after, "base", "PR").unified, /frozen-copy/);
+  }
+});
+
 test("code diff retains aligned context, actual changed lines, hunk positions and safe source text", () => {
   const before = { title: "A", attributes: { list: ["one", "three"], unsafe: "<script>old</script>" } };
   const after = { title: "A", attributes: { list: ["one", "two", "three"], unsafe: "<script>new</script>" } };

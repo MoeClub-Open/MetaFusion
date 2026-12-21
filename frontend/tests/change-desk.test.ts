@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { WorkspaceObject } from "../src/lib/api/collaboration";
+import { changeOperation } from "../src/lib/lifecycle";
 import { changeRows, filterChangeRows } from "../src/components/collaboration/changeDesk";
 
 const labels = {
@@ -28,6 +29,20 @@ test("desk uses current workspace names and searches aliases, endpoints and rela
   assert.deepEqual(filterChangeRows(rows, { query: "作品", target: "entity", status: "all" })
     .map(row => row.object.id), ["song", "album"]);
   assert.deepEqual(objects, original);
+});
+
+test("frozen lifecycle actions retain their labels in workspace and PR lists without opening the field editor", () => {
+  for (const [action, key] of [["delete", "editor.lifecycle.delete"], ["restore", "editor.lifecycle.restore"], ["merge", "admin.console.mergeTitle"]]) {
+    const staged = { ...song, _lifecycle: {
+      action, ...(action === "merge" ? { target_id: "target" } : {}), expected_version: 1, impact_fingerprint: "fp", items: [],
+    } };
+    const [row] = changeRows("copy", [{ ...objects[0], committed: staged, document: staged }], labels);
+    assert.equal(row.href, null);
+    assert.equal(row.status, "committed");
+    assert.equal(changeOperation(row.object.base, row.object.committed), key);
+  }
+  assert.equal(changeOperation(link, null), "collaboration.deleted");
+  assert.equal(changeOperation(song, { ...song, _lifecycle: { action: "merge" } }), "collaboration.modified");
 });
 
 test("desk keeps deleted relation endpoints readable and navigates through a tracked target if the source is absent", () => {

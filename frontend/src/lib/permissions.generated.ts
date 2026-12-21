@@ -14,8 +14,12 @@ export const ASSISTANT_PERMISSION_CODES = [
 // ── catalog ──
 // 目录权限：条目/关系/定义/生命周期/货架（判定在 backend/internal/catalog/permission.go 的 User.Can）。
 export const CATALOG_DEFINITIONS_MANAGE = "catalog.definitions.manage" as const;
+export const CATALOG_ENTITY_DELETE = "catalog.entity.delete" as const;
 export const CATALOG_ENTITY_EDIT = "catalog.entity.edit" as const;
+export const CATALOG_ENTITY_MERGE = "catalog.entity.merge" as const;
+export const CATALOG_ENTITY_RESTORE = "catalog.entity.restore" as const;
 export const CATALOG_LIFECYCLE_MANAGE = "catalog.lifecycle.manage" as const;
+export const CATALOG_RELATION_DELETE = "catalog.relation.delete" as const;
 export const CATALOG_RELATION_EDIT = "catalog.relation.edit" as const;
 export const CATALOG_REVIEW_BYPASS = "catalog.review.bypass" as const;
 export const CATALOG_REVIEW_MANAGE = "catalog.review.manage" as const;
@@ -23,8 +27,12 @@ export const CATALOG_SHELVES_MANAGE = "catalog.shelves.manage" as const;
 
 export const CATALOG_PERMISSION_CODES = [
   CATALOG_DEFINITIONS_MANAGE,
+  CATALOG_ENTITY_DELETE,
   CATALOG_ENTITY_EDIT,
+  CATALOG_ENTITY_MERGE,
+  CATALOG_ENTITY_RESTORE,
   CATALOG_LIFECYCLE_MANAGE,
+  CATALOG_RELATION_DELETE,
   CATALOG_RELATION_EDIT,
   CATALOG_REVIEW_BYPASS,
   CATALOG_REVIEW_MANAGE,
@@ -108,8 +116,12 @@ export const ALL_PERMISSION_CODES = [
   "auth.settings.manage",
   "auth.users.manage",
   "catalog.definitions.manage",
+  "catalog.entity.delete",
   "catalog.entity.edit",
+  "catalog.entity.merge",
+  "catalog.entity.restore",
   "catalog.lifecycle.manage",
+  "catalog.relation.delete",
   "catalog.relation.edit",
   "catalog.review.bypass",
   "catalog.review.manage",

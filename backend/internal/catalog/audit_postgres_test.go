@@ -143,13 +143,17 @@ func (f *auditFixture) expect(status int, w *httptest.ResponseRecorder, what str
 // entities or relations it materializes when pushed.
 func (f *auditFixture) changeWorkspace(engine http.Handler, workspace Workspace, requestPrefix string, operations ...WorkspaceOperation) (Workspace, map[string]string, CollaborationCommit) {
 	f.t.Helper()
+	credential := "session"
+	if f.user.FromPAT {
+		credential = "pat"
+	}
 	check := func(requestID, action, targetType, targetID, method, route string) auditRow {
 		f.t.Helper()
 		row := f.waitRow(requestID)
 		if row.action != action || row.targetType != targetType || row.targetID != targetID || row.result != "success" || row.status != http.StatusOK || row.service != auditlog.ServiceName {
 			f.t.Fatalf("working-copy audit: %#v", row)
 		}
-		if row.username != f.user.Username || row.credential != "session" || row.method != method || row.route != route || row.requestID != requestID {
+		if row.username != f.user.Username || row.credential != credential || row.method != method || row.route != route || row.requestID != requestID {
 			f.t.Fatalf("working-copy audit identity/request: %#v", row)
 		}
 		return row
@@ -211,6 +215,109 @@ func (f *auditFixture) changeWorkspace(engine http.Handler, workspace Workspace,
 	return *pushed.Workspace, changes.Refs, commit
 }
 
+func TestPostgresLifecycleImpactPaginationAndConflicts(t *testing.T) {
+	f := newAuditFixture(t)
+	engine := f.engine(f.user)
+	data := fixture{t, f.s, *f.user}
+	work := data.save(Entity{Kind: "work", Title: "Catalog work"})
+	workspace, err := f.s.CreateWorkspace(context.Background(), WorkspaceCreate{Name: "impact"}, *f.user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview := func(query string) LifecycleImpact {
+		t.Helper()
+		w := f.do(engine, http.MethodGet, "/api/catalog/entities/"+work.ID+"/lifecycle-impact?action=delete&limit=1&"+query, "", "")
+		f.expect(http.StatusOK, w, "影响预览")
+		var out LifecycleImpact
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	stale := preview("offset=0")
+	for _, title := range []string{"First", "Second"} {
+		data.save(Entity{Kind: "expression", Title: title, WorkID: work.ID})
+	}
+	first, next := preview("page=1"), preview("offset=1")
+	if !first.Blocked || first.Total != 2 || len(first.Items) != 1 || next.Total != 2 || len(next.Items) != 1 || first.Items[0].ID == next.Items[0].ID || first.Fingerprint != next.Fingerprint || first.Fingerprint == stale.Fingerprint || first.Version != stale.Version {
+		t.Fatalf("跨页预览和引用变化: %+v %+v %+v", stale, first, next)
+	}
+	// 引用变化无需改变源实体版本。指纹过期与当前已被引用两种失败都应保持副本原样。
+	for _, tc := range []struct {
+		fingerprint, code string
+		status            int
+	}{
+		{stale.Fingerprint, "lifecycle_impact_conflict", http.StatusConflict},
+		{first.Fingerprint, "lifecycle_blocked", http.StatusBadRequest},
+	} {
+		in := WorkspaceChanges{ExpectedVersion: workspace.Version, Operations: []WorkspaceOperation{
+			{Target: "entity", Action: "delete", ID: work.ID, ExpectedVersion: &first.Version, ImpactFingerprint: tc.fingerprint},
+		}}
+		w := f.do(engine, http.MethodPut, "/api/catalog/workspaces/"+workspace.ID+"/changes", encode(in), tc.code)
+		f.expect(tc.status, w, tc.code)
+		row := f.waitRow(tc.code)
+		if row.errorCode != tc.code || row.result != "failure" || row.status != tc.status || !strings.Contains(w.Body.String(), tc.code) {
+			t.Fatalf("failed operation audit: %+v %s", row, w.Body.String())
+		}
+	}
+	current, err := f.s.GetWorkspace(context.Background(), workspace.ID, *f.user)
+	if err != nil || current.Version != workspace.Version || len(current.Objects) != 0 {
+		t.Fatalf("failed stage changed workspace: %+v %v", current, err)
+	}
+}
+
+func TestPostgresLifecycleSingleScopeHTTP(t *testing.T) {
+	f := newAuditFixture(t)
+	admin := f.user
+	engine := f.engine(admin)
+	_, refs, _ := f.changeWorkspace(engine, Workspace{}, "rid-bootstrap",
+		WorkspaceOperation{Target: "entity", Action: "create", Ref: "source", Document: json.RawMessage(`{"kind":"agent","title":"Lifecycle source"}`)},
+		WorkspaceOperation{Target: "entity", Action: "create", Ref: "keep", Document: json.RawMessage(`{"kind":"agent","title":"Lifecycle destination"}`)})
+	sourceID, keepID := refs["source"], refs["keep"]
+	path := "/api/catalog/entities/" + sourceID + "/lifecycle-impact?action="
+
+	// 普通编辑权限加免审不能预览或执行删除。每个后续 PAT 只持有当前操作的单个权限。
+	editor := fixtureUser("editor")
+	editor.FromPAT, editor.CatalogReviewExempt = true, true
+	got := f.do(f.engine(&editor), http.MethodGet, path+"delete", "", "rid-editor-preview")
+	f.expect(http.StatusForbidden, got, "仅编辑权限预览删除")
+	for _, tc := range []struct{ action, code, destination, state string }{
+		{"delete", PermissionEntityDelete, "", "deleted"},
+		{"restore", PermissionEntityRestore, "", "active"},
+		{"merge", PermissionEntityMerge, keepID, "merged"},
+	} {
+		pat := fixtureUser("operator")
+		pat.FromPAT, pat.CatalogReviewExempt, pat.Permissions = true, true, []string{tc.code}
+		f.user = &pat
+		engine = f.engine(f.user)
+		prefix := "rid-pat-" + tc.action
+		query := path + tc.action
+		if tc.destination != "" {
+			query += "&target_id=" + tc.destination
+		}
+		w := f.do(engine, http.MethodGet, query, "", prefix+"-preview")
+		f.expect(http.StatusOK, w, tc.action+" preview")
+		var preview LifecycleImpact
+		if err := json.Unmarshal(w.Body.Bytes(), &preview); err != nil || preview.Blocked || preview.TargetID != tc.destination || preview.Fingerprint == "" || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s preview: %s %v", tc.action, w.Body.String(), err)
+		}
+		f.changeWorkspace(engine, Workspace{}, prefix, WorkspaceOperation{
+			Target: "entity", ID: sourceID, Action: tc.action, TargetID: tc.destination,
+			ExpectedVersion: &preview.Version, ImpactFingerprint: preview.Fingerprint,
+		})
+		entity, err := f.s.Get(context.Background(), sourceID, admin)
+		if err != nil || entity.State != tc.state || entity.RedirectID != tc.destination || entity.Version != preview.Version+1 {
+			t.Fatalf("after %s: %+v %v", tc.action, entity, err)
+		}
+		if tc.destination != "" {
+			row := f.waitRow(prefix + "-changes")
+			if !strings.Contains(row.changes, `"merge_target_id": "`+tc.destination+`"`) || strings.Contains(row.changes, "Lifecycle destination") {
+				t.Fatalf("merge audit must record destination ID only: %s", row.changes)
+			}
+		}
+	}
+}
+
 func TestPostgresAuditTrailPerAction(t *testing.T) {
 	f := newAuditFixture(t)
 	engine := f.engine(f.user)
@@ -239,13 +346,30 @@ func TestPostgresAuditTrailPerAction(t *testing.T) {
 		}
 	}
 
-	// Lifecycle actions remain separate and leave their terminal state in audit.
-	lifecycleBody := fmt.Sprintf(`{"expected_version":%d,"edit_note":"audit e2e delete"}`, created.Version)
-	w := f.do(engine, http.MethodPost, "/api/catalog/entities/"+created.ID+"/lifecycle", lifecycleBody, "rid-entity-lifecycle")
-	f.expect(200, w, "生命周期删除")
-	row := f.waitRow("rid-entity-lifecycle")
-	if row.action != "entity.lifecycle_changed" || row.targetID != created.ID || !strings.Contains(row.changes, `"after": "deleted"`) {
-		t.Fatalf("生命周期审计行: %#v", row)
+	// 影响预览应只读。删除意图归属副本，最终生效的修订仍可追溯到提交。
+	w := f.do(engine, http.MethodGet, "/api/catalog/entities/"+created.ID+"/lifecycle-impact?action=delete", "", "rid-lifecycle-preview")
+	f.expect(http.StatusOK, w, "预览生命周期删除")
+	var preview LifecycleImpact
+	if err = json.Unmarshal(w.Body.Bytes(), &preview); err != nil || preview.EntityID != created.ID || preview.Version != created.Version || preview.Action != "delete" || preview.Blocked || preview.Fingerprint == "" || preview.Limit != defaultListLimit || preview.Offset != 0 {
+		t.Fatalf("删除影响预览: %s %v", w.Body.String(), err)
+	}
+	workspace, _, deletion := f.changeWorkspace(engine, workspace, "rid-entity-lifecycle", WorkspaceOperation{
+		Target: "entity", Action: "delete", ID: created.ID, ExpectedVersion: &preview.Version, ImpactFingerprint: preview.Fingerprint,
+	})
+	row := f.waitRow("rid-entity-lifecycle-changes")
+	var detail struct {
+		Operations []map[string]string `json:"lifecycle_operations"`
+	}
+	if err := json.Unmarshal([]byte(row.changes), &detail); err != nil || len(detail.Operations) != 1 || detail.Operations[0]["target"] != "entity" || detail.Operations[0]["id"] != created.ID || detail.Operations[0]["action"] != "delete" {
+		t.Fatalf("生命周期审计行: %#v %v", row, err)
+	}
+	deleted, err := f.s.Get(ctx, created.ID, f.user)
+	if err != nil || deleted.State != "deleted" || deleted.Version != created.Version+1 {
+		t.Fatalf("删除后实体: %+v %v", deleted, err)
+	}
+	history, err = f.s.Revisions(ctx, created.ID, RevisionQuery{}, f.user)
+	if err != nil || len(history.Items) != 3 || history.Items[0]["commit_id"] != deletion.ID {
+		t.Fatalf("删除修订归属: %+v %v", history, err)
 	}
 
 	// One batch creates all relation endpoints; another batch creates the edge.
@@ -382,7 +506,7 @@ func TestPostgresAuditTrailPerAction(t *testing.T) {
 	f.expect(200, w, "批量读表达")
 	w = f.do(engine, http.MethodGet, "/api/catalog/entities/"+actorID, "", "rid-get")
 	f.expect(200, w, "读实体")
-	for _, rid := range []string{"rid-exempt", "rid-get"} {
+	for _, rid := range []string{"rid-exempt", "rid-get", "rid-lifecycle-preview"} {
 		if rows := f.queryRows("WHERE request_id=$1", rid); len(rows) != 0 {
 			t.Fatalf("豁免路由与 GET 不该写审计: %v", rows)
 		}

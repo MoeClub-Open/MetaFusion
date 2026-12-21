@@ -1,3 +1,5 @@
+import { can, CATALOG_ENTITY_DELETE, CATALOG_ENTITY_MERGE, CATALOG_ENTITY_RESTORE, CATALOG_LIFECYCLE_MANAGE } from "@/lib/permissions";
+import type { User } from "@/lib/api";
 import type { Entity } from "@/components/catalog/api";
 import { languageNativeName } from "@/lib/languages";
 
@@ -21,6 +23,18 @@ export function inventoryParams(query: InventoryQuery) {
   params.set("limit", String(PAGE_SIZE));
   params.set("offset", String((query.page - 1) * PAGE_SIZE));
   return params;
+}
+
+// 仅管理者可列出全部状态。恢复权限只授权明确筛选的已删除清单，其他操作使用公开目录。
+export function inventoryAccess(user: User | null | undefined, query: InventoryQuery) {
+  const all = can(user, CATALOG_LIFECYCLE_MANAGE);
+  const states = all ? ["all", "active", "merged", "deleted"] : [
+    ...(can(user, CATALOG_ENTITY_DELETE) || can(user, CATALOG_ENTITY_MERGE) ? ["active"] : []),
+    ...(can(user, CATALOG_ENTITY_RESTORE) ? ["deleted"] : []),
+  ];
+  const state = states.includes(query.state) ? query.state : states[0];
+  const endpoint = all || state === "deleted" ? "/admin/catalog-entities" : "/catalog/entities";
+  return { states, state, path: state ? `${endpoint}?${inventoryParams({ ...query, state })}` : "" };
 }
 
 // 选择顺序决定对比方向。跨页保留快照，重新遇到同一条目时采用服务端最新版本。

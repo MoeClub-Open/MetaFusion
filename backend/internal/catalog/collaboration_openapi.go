@@ -46,15 +46,31 @@ func addCollaborationOpenAPI(paths, schemas map[string]any, schema func(reflect.
 		props(name)["target"] = map[string]any{"type": "string", "enum": []string{"entity", "relation"}}
 		props(name)["id"] = uuid
 	}
-	props("WorkspaceOperation")["action"] = map[string]any{"type": "string", "enum": []string{"create", "update", "delete", "content"}}
+	props("WorkspaceOperation")["action"] = map[string]any{"type": "string", "enum": []string{"create", "update", "delete", "content", "restore", "merge"}}
+	props("WorkspaceOperation")["target_id"] = map[string]any{"type": "string", "format": "uuid", "description": "Destination entity UUID for merge only."}
+	props("WorkspaceOperation")["expected_version"] = map[string]any{"type": "integer", "minimum": 1, "description": "Optional entity version from the lifecycle preview or version of the relation to delete. The outer expected_version still guards the workspace."}
+	props("WorkspaceOperation")["impact_fingerprint"] = map[string]any{"type": "string", "description": "Optional fingerprint from GET /catalog/entities/{id}/lifecycle-impact for the same action and destination."}
+	props("WorkspaceOperation")["sources"] = map[string]any{"type": "array", "items": ref("SourceInput")}
 	props("WorkspaceOperation")["ref"] = map[string]any{"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$", "description": "Batch-local name for a create; returned refs maps it to a persistent object UUID."}
 	props("WorkspaceOperation")["document"] = map[string]any{"type": "object", "additionalProperties": true, "description": "Editable entity or relation document. Workspace creates allocate a stable UUID; request-local ref values can refer to a create in the same batch."}
 	props("WorkspaceOperation")["patch"] = map[string]any{"type": "array", "minItems": 1, "maxItems": 200, "items": ref("CommitPatch"), "description": "JSON Pointer set/remove changes to the workspace object. Arrays are atomic values."}
+	// Separate relation deletion from entity lifecycle operations so clients cannot
+	// send merge destinations or entity impact fingerprints for a relation.
+	anyField := func(fields ...string) map[string]any {
+		var conditions []any
+		for _, field := range fields {
+			conditions = append(conditions, map[string]any{"required": []string{field}})
+		}
+		return map[string]any{"anyOf": conditions}
+	}
+	entity := map[string]any{"enum": []string{"entity"}}
 	schemas["WorkspaceOperation"].(map[string]any)["oneOf"] = []any{
-		map[string]any{"required": []string{"ref", "document"}, "properties": map[string]any{"action": map[string]any{"enum": []string{"create"}}}, "not": map[string]any{"anyOf": []any{map[string]any{"required": []string{"id"}}, map[string]any{"required": []string{"patch"}}, map[string]any{"required": []string{"content_change"}}}}},
-		map[string]any{"required": []string{"id"}, "properties": map[string]any{"action": map[string]any{"enum": []string{"update"}}}, "oneOf": []any{map[string]any{"required": []string{"document"}}, map[string]any{"required": []string{"patch"}}}, "not": map[string]any{"required": []string{"content_change"}}},
-		map[string]any{"required": []string{"id", "content_change"}, "properties": map[string]any{"target": map[string]any{"enum": []string{"entity"}}, "action": map[string]any{"enum": []string{"content"}}}, "not": map[string]any{"anyOf": []any{map[string]any{"required": []string{"document"}}, map[string]any{"required": []string{"patch"}}}}},
-		map[string]any{"required": []string{"id"}, "properties": map[string]any{"action": map[string]any{"enum": []string{"delete"}}}, "not": map[string]any{"anyOf": []any{map[string]any{"required": []string{"document"}}, map[string]any{"required": []string{"patch"}}, map[string]any{"required": []string{"content_change"}}}}},
+		map[string]any{"required": []string{"ref", "document"}, "properties": map[string]any{"action": map[string]any{"enum": []string{"create"}}}, "not": anyField("id", "patch", "content_change", "target_id", "expected_version", "impact_fingerprint", "sources")},
+		map[string]any{"required": []string{"id"}, "properties": map[string]any{"action": map[string]any{"enum": []string{"update"}}}, "oneOf": []any{map[string]any{"required": []string{"document"}}, map[string]any{"required": []string{"patch"}}}, "not": anyField("content_change", "target_id", "expected_version", "impact_fingerprint", "sources")},
+		map[string]any{"required": []string{"id", "content_change"}, "properties": map[string]any{"target": entity, "action": map[string]any{"enum": []string{"content"}}}, "not": anyField("document", "patch", "target_id", "expected_version", "impact_fingerprint", "sources")},
+		map[string]any{"required": []string{"id"}, "properties": map[string]any{"target": map[string]any{"enum": []string{"relation"}}, "action": map[string]any{"enum": []string{"delete"}}}, "not": anyField("document", "patch", "content_change", "target_id", "impact_fingerprint", "sources")},
+		map[string]any{"required": []string{"id"}, "properties": map[string]any{"target": entity, "action": map[string]any{"enum": []string{"delete", "restore"}}}, "not": anyField("document", "patch", "content_change", "ref", "target_id")},
+		map[string]any{"required": []string{"id", "target_id"}, "properties": map[string]any{"target": entity, "action": map[string]any{"enum": []string{"merge"}}}, "not": anyField("document", "patch", "content_change", "ref")},
 	}
 	props("WorkspaceChanges")["operations"] = map[string]any{"type": "array", "minItems": 1, "maxItems": 100, "items": ref("WorkspaceOperation")}
 	for _, name := range []string{"WorkspaceCreate", "WorkspaceCheckout"} {
@@ -168,7 +184,7 @@ func addCollaborationOpenAPI(paths, schemas map[string]any, schema func(reflect.
 				"401": map[string]any{"description": "Authentication required."},
 				"403": map[string]any{"description": "Insufficient workspace, edit or merge permission."},
 				"404": map[string]any{"description": "Not found or inaccessible."},
-				"409": map[string]any{"description": "workspace_version_conflict, workspace_head_conflict, pull_request_version_conflict, resolution_version_conflict, uncommitted_changes, no_changes, workspace_archived, pull_request_closed, pull_request_merged, workspace_head_required, resolution_stale or a three-way conflict. Facts remain unchanged. Read the latest copy before retrying.", "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"anyOf": []any{ref("WorkspaceConflictResponse"), map[string]any{"type": "object", "required": []string{"error"}, "properties": map[string]any{"error": map[string]any{"type": "string"}, "applied": map[string]any{"type": "boolean", "enum": []bool{false}}}}}}}}},
+				"409": map[string]any{"description": "version_conflict, lifecycle_impact_conflict, workspace_version_conflict, workspace_head_conflict, pull_request_version_conflict, resolution_version_conflict, uncommitted_changes, no_changes, workspace_archived, pull_request_closed, pull_request_merged, workspace_head_required, resolution_stale or a three-way conflict. Facts remain unchanged. Read the latest copy before retrying.", "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"anyOf": []any{ref("WorkspaceConflictResponse"), map[string]any{"type": "object", "required": []string{"error"}, "properties": map[string]any{"error": map[string]any{"type": "string"}, "applied": map[string]any{"type": "boolean", "enum": []bool{false}}}}}}}}},
 				"503": map[string]any{"description": "Shared rate-budget or transaction dependency unavailable; retain immutable commit IDs when reconciling uncertain responses."},
 			},
 		}
@@ -176,8 +192,10 @@ func addCollaborationOpenAPI(paths, schemas map[string]any, schema func(reflect.
 			op["requestBody"] = map[string]any{"required": true, "content": map[string]any{"application/json": map[string]any{"schema": ref(row[3])}}}
 		}
 		if path == "/catalog/workspaces/{id}/changes" && method == "put" {
+			op["description"] = "Stage entity delete, merge or restore with catalog.entity.delete, catalog.entity.merge or catalog.entity.restore respectively. Deleting a catalog relation requires catalog.relation.delete. catalog.lifecycle.manage covers these four actions. Review exemption does not grant action permissions. Preview affected records with GET /catalog/entities/{id}/lifecycle-impact."
+			op["responses"].(map[string]any)["409"].(map[string]any)["description"] = "A stale workspace returns workspace_version_conflict. A stale entity or impact preview returns version_conflict or lifecycle_impact_conflict with the operation index and applied=false. Refresh the workspace or preview before retrying."
 			op["responses"].(map[string]any)["400"] = map[string]any{
-				"description": "Invalid operation or document. Type errors include the zero-based operation and a document-relative JSON Pointer.",
+				"description": "Invalid operation or document, including invalid_operation, lifecycle_blocked or lifecycle_dirty. Type errors include the zero-based operation and a document-relative JSON Pointer.",
 				"content": map[string]any{"application/json": map[string]any{"schema": map[string]any{
 					"type": "object", "required": []string{"error"}, "properties": map[string]any{
 						"error": map[string]any{"type": "string"}, "applied": map[string]any{"type": "boolean", "const": false},

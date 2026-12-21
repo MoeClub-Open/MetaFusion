@@ -1,5 +1,7 @@
 "use client";
 
+import { changeOperation } from "@/lib/lifecycle";
+
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight, FileText, GitCompare, Network, Pencil, Search, X } from "lucide-react";
@@ -82,8 +84,7 @@ export function WorkspaceChanges({ workspace, editable, openDiff }: {
         {visible.map(({ object, title, href, type, status }) => {
           const Icon = object.target === "relation" ? Network : FileText;
           const before = object.dirty ? object.committed : object.base;
-          const operation = !object.document ? t("collaboration.removed")
-            : !before ? t("collaboration.created") : t("collaboration.modified");
+          const operation = changeOperation(before, object.document);
           return <li key={`${object.target}:${object.id}`}
             className="flex min-w-0 flex-col gap-1 px-1.5 py-2 hover:bg-surfaceSubtle @lg:flex-row @lg:items-center @lg:justify-between">
             <div className="flex min-w-0 gap-2">
@@ -93,7 +94,7 @@ export function WorkspaceChanges({ workspace, editable, openDiff }: {
                 <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-muted">
                   <span className="break-all">{type}</span>
                   <span className={object.dirty ? "text-warn-soft" : ""}>{statusLabels[status]}</span>
-                  {status !== "unchanged" && <span className={!object.document ? "text-danger" : "text-text-body"}>{operation}</span>}
+                  {status !== "unchanged" && <span className={!object.document || operation === "editor.lifecycle.delete" ? "text-danger" : "text-text-body"}>{t(operation)}</span>}
                   <span title={object.id} className="font-mono text-[11px] text-text-faint">{object.id.slice(-8)}</span>
                 </p>
               </div>

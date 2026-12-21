@@ -496,7 +496,10 @@ func (s *Store) ApplyWorkspaceVersion(ctx context.Context, wid string, in Worksp
 						if tombstone.State == "deleted" {
 							var sourceBase Entity
 							_ = json.Unmarshal(base, &sourceBase)
-							if sourceBase.State == "deleted" {
+							if old := lifecycleOf(base); old != nil && old.Action == "delete" && in.Operation == "revert" && old.ExpectedVersion+1 == o.BaseVersion {
+								candidate.Base = o.Base
+								currentForMerge = o.Base
+							} else if sourceBase.State == "deleted" {
 								currentForMerge = o.Base
 							} else if rawNull(base) && o.BaseVersion == co.BaseVersion+1 {
 								candidate.Base = o.Base
@@ -662,7 +665,7 @@ func (s *Store) versionCheckoutObject(ctx context.Context, tx *sql.Tx, wid strin
 			return err
 		}
 		if e.State == "merged" {
-			return fmt.Errorf("use_lifecycle_endpoint")
+			return fmt.Errorf("invalid_state")
 		}
 		o.Base = json.RawMessage(encode(e))
 	}
@@ -674,7 +677,16 @@ func (s *Store) versionCheckoutObject(ctx context.Context, tx *sql.Tx, wid strin
 
 func (s *Store) versionSaveObject(ctx context.Context, tx *sql.Tx, wid string, o WorkspaceObject, u User) error {
 	changed := !equalDocument(o.Committed, o.Document)
-	if changed && !rawNull(o.Document) {
+	if changed && o.Target == "entity" {
+		doc, err := versionLifecycleDocument(ctx, tx, o, u)
+		if err != nil {
+			return err
+		}
+		if doc != nil {
+			o.Document = doc
+		}
+	}
+	if changed && !rawNull(o.Document) && lifecycleOf(o.Document) == nil {
 		authority := o.Committed
 		if rawNull(authority) {
 			authority = o.Base
@@ -685,19 +697,6 @@ func (s *Store) versionSaveObject(ctx context.Context, tx *sql.Tx, wid string, o
 				return err
 			}
 			o.Document = normalized
-			if o.Target == "entity" {
-				var e Entity
-				_ = json.Unmarshal(o.Document, &e)
-				if e.State == "deleted" {
-					if !u.Can(PermissionLifecycleManage) {
-						return errForbidden
-					}
-					e.State = "active"
-					e.RedirectID = ""
-					e.MediumFormats = nil
-					o.Document = json.RawMessage(encode(e))
-				}
-			}
 		} else {
 			if o.Target == "entity" {
 				var e Entity
@@ -740,20 +739,10 @@ func (s *Store) versionSaveObject(ctx context.Context, tx *sql.Tx, wid string, o
 			}
 		}
 	}
-	raw := o.Document
-	if rawNull(raw) {
-		raw = o.Committed
-	}
-	if rawNull(raw) {
-		raw = o.Base
-	}
-	if changed && !rawNull(raw) {
-		if err := workspaceAuthorizeObject(ctx, tx, wid, o.Target, raw, u); err != nil {
+	if changed {
+		if err := authorizeTransition(ctx, tx, wid, o, o.Document, u); err != nil {
 			return err
 		}
-	}
-	if changed && rawNull(o.Document) && o.Target == "entity" && !rawNull(o.Base) && !u.Can(PermissionLifecycleManage) {
-		return errForbidden
 	}
 	if o.Target == "entity" {
 		retained := o.Document

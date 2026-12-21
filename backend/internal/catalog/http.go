@@ -623,28 +623,20 @@ func (h HTTP) registerGroup(api *gin.RouterGroup) {
 	})
 	h.registerCollaboration(cat)
 	h.registerAssetPreviewRoutes(cat)
-	// 生命周期只处理删除与合并；资料修订通过提交及审核流程应用。
-	cat.POST("/entities/:id/lifecycle", required(PermissionLifecycleManage), func(c *gin.Context) {
-		auditlog.Describe(c, auditlog.Detail{TargetType: "entity", TargetID: c.Param("id")})
-		var in LifecycleEdit
-		if !body(c, &in) {
+	// 这里只预览影响；操作权限按 action 校验，所有目录变更统一走工作副本。
+	cat.GET("/entities/:id/lifecycle-impact", required(""), func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		if err := versionTextQuery(c, "action", "target_id", "limit", "offset", "page"); err != nil {
+			respond(c, nil, err)
 			return
 		}
-		// 生命周期写的是终态（deleted/merged）：before 只能在这里读——写完状态就变了。
-		var before *Entity
-		if prev, err := s.Get(c.Request.Context(), c.Param("id"), user(c)); err == nil {
-			before = &prev
+		limit, offset, err := listPagination(c)
+		if err != nil {
+			respond(c, nil, err)
+			return
 		}
-		e, err := s.Lifecycle(c.Request.Context(), c.Param("id"), in, *user(c))
-		if err == nil {
-			changes := entityChangeDetail(before, &e)
-			if in.TargetID != "" {
-				// 合并要一眼看出"合进了哪个实体"。
-				changes["merge_target_id"] = map[string]any{"after": in.TargetID}
-			}
-			auditlog.Describe(c, auditlog.Detail{TargetType: "entity", TargetID: e.ID, Changes: changes})
-		}
-		respond(c, e, err)
+		out, err := s.LifecycleImpact(c.Request.Context(), c.Param("id"), c.Query("action"), c.Query("target_id"), limit, offset, *user(c))
+		respond(c, out, err)
 	})
 
 	cat.GET("/entities/:id/revisions", func(c *gin.Context) {

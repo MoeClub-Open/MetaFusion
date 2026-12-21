@@ -84,7 +84,7 @@ func OpenAPI() map[string]any {
 			return map[string]any{}
 		}
 	}
-	for _, v := range []any{CommitPatch{}, Entity{}, EntityBatchRequest{}, EntityBatchResponse{}, IdentityCandidateQuery{}, IdentityCandidateResponse{}, IdentityContext{}, CandidateAssessment{}, IdentityBatchRequest{}, IdentityBatchResponse{}, IdentityBatchQuery{}, IdentityBatchResult{}, EntitySearchPage{}, EntityLinksPage{}, TimelineResponse{}, EntityAsOfResponse{}, EntityTemporalCompareResponse{}, EntityPicturesResponse{}, RelationshipQueryRequest{}, RelationshipQueryResponse{}, ReleaseTOC{}, ExpressionComposition{}, ReleaseEditions{}, Relation{}, LifecycleEdit{}, DefinitionConfig{}, Definitions{}, ExternalDatabase{}, Shelf{}, HomePreferences{}, HomeSection{}, ContentPreferences{}, UserContributions{}, ContributionItem{}, UserContributionStats{}, ExternalSourceQueryRequest{}, ExternalSourceQueryResponse{}, FetchMeta{}, ExternalSourcePreviewResponse{}, ExternalSourceDefinition{}, VersionInfo{}, DefinitionImpact{}, Notification{}, RateLimitConfig{}, RateLimitSave{}} {
+	for _, v := range []any{CommitPatch{}, Entity{}, EntityBatchRequest{}, EntityBatchResponse{}, IdentityCandidateQuery{}, IdentityCandidateResponse{}, IdentityContext{}, CandidateAssessment{}, IdentityBatchRequest{}, IdentityBatchResponse{}, IdentityBatchQuery{}, IdentityBatchResult{}, EntitySearchPage{}, EntityLinksPage{}, TimelineResponse{}, EntityAsOfResponse{}, EntityTemporalCompareResponse{}, EntityPicturesResponse{}, RelationshipQueryRequest{}, RelationshipQueryResponse{}, ReleaseTOC{}, ExpressionComposition{}, ReleaseEditions{}, Relation{}, LifecycleImpact{}, DefinitionConfig{}, Definitions{}, ExternalDatabase{}, Shelf{}, HomePreferences{}, HomeSection{}, ContentPreferences{}, UserContributions{}, ContributionItem{}, UserContributionStats{}, ExternalSourceQueryRequest{}, ExternalSourceQueryResponse{}, FetchMeta{}, ExternalSourcePreviewResponse{}, ExternalSourceDefinition{}, VersionInfo{}, DefinitionImpact{}, Notification{}, RateLimitConfig{}, RateLimitSave{}} {
 		schema(reflect.TypeOf(v))
 	}
 	entityProps := schemas["Entity"].(map[string]any)["properties"].(map[string]any)
@@ -120,15 +120,7 @@ func OpenAPI() map[string]any {
 			}
 		}
 		schemas["SourceInput"] = map[string]any{"type": "object", "additionalProperties": false, "properties": inputProps, "required": []string{"kind", "citation"}, "description": "Optional source metadata; no evidence or verification prerequisite."}
-		for _, name := range []string{"LifecycleEdit", "RateLimitSave"} {
-			if obj, ok := schemas[name].(map[string]any); ok {
-				if p, ok := obj["properties"].(map[string]any); ok {
-					if _, exists := p["sources"]; exists {
-						p["sources"] = map[string]any{"type": "array", "items": map[string]any{"$ref": "#/components/schemas/SourceInput"}}
-					}
-				}
-			}
-		}
+		schemas["RateLimitSave"].(map[string]any)["properties"].(map[string]any)["sources"] = map[string]any{"type": "array", "items": map[string]any{"$ref": "#/components/schemas/SourceInput"}}
 	}
 	schemas["RateLimitSave"].(map[string]any)["required"] = []string{"policy", "expected_etag", "edit_note"}
 	schemas["CommitPatch"].(map[string]any)["properties"].(map[string]any)["value"] = map[string]any{}
@@ -307,7 +299,8 @@ func OpenAPI() map[string]any {
 		{"/catalog/entities/{id}/quality", "get", "Computed-on-demand quality audit of one visible entity (never stored, advisory only, never modifies data). status: complete = automated checks found no issue (not human-verified), partial = structural gaps (warning issues), needs_verification = data problems such as dangling references (error issues). checks lists the check codes actually run: dangling_reference, missing_required_field, release_missing_media, medium_missing_tracks, track_empty_contents, track_position_gap (within one medium, top-level track positions must be contiguous from 1; starting at 2 or 0-based is partial). Required relationships are not checked (relationship rules carry no minimum). Shares the catalog 180/min read/write budget. Errors: 400 invalid_id, 404 not_found", "", "Result", ""},
 		{"/catalog/quality/batch", "post", "Batch quality audit, JSON body {ids:[...]} with 1-100 UUIDs in one repeatable-read snapshot; returns {reports:[...], errors:{id:invalid_id|not_found}} so one bad id never fails the batch. Same semantics as GET /catalog/entities/{id}/quality. Errors: 400 ids_required / too_many_ids. Shares the catalog 180/min read/write budget", "Result", "Result", ""},
 		{"/catalog/entities/batch", "post", "Batch read 1-100 visible entities by UUID (deduplicated in request order) in one read-only repeatable-read snapshot, returning complete structural fields (including release subjects and visible track contents), display covers and missing/invisible IDs. Empty ids returns 400 ids_required; >100 returns 400 too_many_ids; malformed UUID returns 400 invalid_id. Shares the catalog 180/min read/write budget", "EntityBatchRequest", "EntityBatchResponse", ""},
-		{"/catalog/entities/{id}", "get", "Read visible entity", "", "Entity", ""}, {"/catalog/entities/{id}/resolve", "get", "Resolve merged identity", "", "Entity", ""}, {"/catalog/entities/{id}/identity", "get", "Resolve canonical identity plus historical aliases (X01 identity contract: canonical_id, aliases, entity; read-only, rewrites nothing)", "", "Result", ""}, {"/catalog/entities/identity", "post", "Batch identity resolution for cross-service alias aggregation (files/comments/favorites); JSON body {ids:[...]} up to 500, unresolvable identities (missing, invisible or redirect cycles) listed in missing; database, cancellation and timeout failures abort the entire request with a server error rather than returning partial items", "Result", "Result", ""}, {"/catalog/entities/{id}/lifecycle", "post", "Merge or retire (requires catalog.lifecycle.manage)", "LifecycleEdit", "Entity", "auth"},
+		{"/catalog/entities/{id}", "get", "Read visible entity", "", "Entity", ""}, {"/catalog/entities/{id}/resolve", "get", "Resolve merged identity", "", "Entity", ""}, {"/catalog/entities/{id}/identity", "get", "Resolve canonical identity plus historical aliases (X01 identity contract: canonical_id, aliases, entity; read-only, rewrites nothing)", "", "Result", ""}, {"/catalog/entities/identity", "post", "Batch identity resolution for cross-service alias aggregation (files/comments/favorites); JSON body {ids:[...]} up to 500, unresolvable identities (missing, invisible or redirect cycles) listed in missing; database, cancellation and timeout failures abort the entire request with a server error rather than returning partial items", "Result", "Result", ""},
+		{"/catalog/entities/{id}/lifecycle-impact", "get", "Preview the affected entities and relations for a workspace delete, merge or restore. Requires the corresponding catalog.entity.delete, catalog.entity.merge or catalog.entity.restore permission, or catalog.lifecycle.manage. No changes are staged or applied.", "", "LifecycleImpact", "auth"},
 		{"/catalog/entities/{id}/revisions", "get", "Read visible revision history; historical track contents are filtered by current expression visibility, while stored revision snapshots remain unchanged", "", "RevisionPage", ""}, {"/catalog/entities/{id}/occurrences", "get", "Read own reverse inclusions, scoped by entity kind (expression=itself, content_unit=its expressions, work=its expressions); an inclusion is returned only when its expression, release, medium and track are visible, and returned track contents omit hidden expressions", "", "Result", ""}, {"/catalog/expressions/details", "post", "Batch expression details (entity + own inclusions + same-content-unit siblings + credit) for release pages; JSON body {ids:[...]}. Own and sibling inclusions require visible expressions and carrier chains; hidden expression IDs, locators and inclusion attributes are omitted", "Result", "Result", ""}, {"/catalog/external-databases", "get", "List active external authority database definitions", "", "Result", ""},
 		{"/catalog/entities/{id}/links", "get", "Read visible direct structural, semantic and attribute-reference links from their canonical stores; each link has a direction relative to subject_id. Optional direction, classes, rule_codes, peer_kinds, active_only and as_of filter before pagination with the same validation rules as POST /catalog/relationships/query (400 invalid_direction / invalid_class / invalid_rule_code / invalid_peer_kind / invalid_date / invalid_query_param). The returned window includes endpoint entities, the live definitions ETag, and has_more. Fixed links are edited only through their owning entities. Shares the catalog 180/min read/write budget", "", "EntityLinksPage", ""},
 		{"/catalog/entities/{id}/timeline", "get", "Read unified event timeline for a visible entity (standalone Event entities and deduplicated embedded attributes.events[] entries, plus associated Release events for a Work). Optional from, to, type (repeat or comma-separated), region, platform and release_id filter the returned events. Errors: 400 invalid_id / invalid_date / invalid_date_range / invalid_query_param / query_too_long, 404 not_found. Shares the catalog 180/min read/write budget", "", "TimelineResponse", ""},
@@ -419,6 +412,24 @@ func OpenAPI() map[string]any {
 	qp := func(name, desc string, required bool) map[string]any {
 		return map[string]any{"name": name, "in": "query", "required": required, "description": desc, "schema": map[string]any{"type": "string"}}
 	}
+
+	impact := paths["/catalog/entities/{id}/lifecycle-impact"].(map[string]any)["get"].(map[string]any)
+	impactAction := map[string]any{"type": "string", "enum": []string{"delete", "merge", "restore"}}
+	impact["parameters"] = append(impact["parameters"].([]any),
+		map[string]any{"name": "action", "in": "query", "required": true, "schema": impactAction},
+		map[string]any{"name": "target_id", "in": "query", "description": "Destination UUID, required only for merge.", "schema": map[string]any{"type": "string", "format": "uuid"}},
+		map[string]any{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": maxListLimit, "default": defaultListLimit}},
+		map[string]any{"name": "offset", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 0, "default": 0}},
+		map[string]any{"name": "page", "in": "query", "description": "One-based page; mutually exclusive with offset.", "schema": map[string]any{"type": "integer", "minimum": 1}},
+	)
+	impactSchema := schemas["LifecycleImpact"].(map[string]any)
+	impactSchema["required"] = []string{"entity_id", "version", "action", "total", "limit", "offset", "items", "blocked", "fingerprint"}
+	impactProps := impactSchema["properties"].(map[string]any)
+	impactProps["action"] = impactAction
+	impactProps["fingerprint"].(map[string]any)["description"] = "Fingerprint of the complete impact across all pages. Optionally pass it in the operation's impact_fingerprint field to detect changes before staging."
+	impactItem := schemas["LifecycleImpactItem"].(map[string]any)
+	impactItem["required"] = []string{"target", "id", "kind", "title", "version", "action"}
+	impactItem["properties"].(map[string]any)["target"] = map[string]any{"type": "string", "enum": []string{"entity", "relation"}}
 
 	paths["/notifications"].(map[string]any)["get"].(map[string]any)["parameters"] = []any{
 		qp("limit", "Page size, default 20, max 100; out-of-range values are clamped (never rejected)", false),

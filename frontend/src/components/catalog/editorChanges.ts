@@ -41,7 +41,8 @@ export function editorChanges(before: Entity, now: Entity, pendingCount: number)
 
 /** 尚未合入的新增对象没有公开详情页，必须携带原副本和对象标识进入编辑器。 */
 export function editorObjectHref(workspaceId: string, object: WorkspaceObject) {
-  if (object.target !== "entity" || !object.document) return null;
+  // 生命周期快照必须保留预览指纹；普通实体编辑不能改写它。
+  if (object.target !== "entity" || !object.document || object.document._lifecycle) return null;
   const query = new URLSearchParams({ workspace: workspaceId });
   if (object.base === null) {
     query.set("entity", object.id);

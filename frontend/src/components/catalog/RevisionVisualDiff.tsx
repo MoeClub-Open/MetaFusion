@@ -7,6 +7,8 @@ import { languageLabel } from "@/lib/languages";
 import { safeExternalAuthorityURL } from "@/lib/externalAuthorityURL";
 import MarkdownRenderer from "@/components/MarkdownRenderer";
 import { FieldValue } from "./TemplateAttributeSections";
+import { LifecycleSnapshot } from "./LifecycleImpactList";
+import { isStagedLifecycle } from "@/lib/lifecycle";
 import { revisionChanges } from "./revisionData";
 import { diffText } from "./revisionDiff";
 import { catalogPicturePreviewUrl, type CatalogAssetContext } from "@/lib/catalogAssetPreview";
@@ -44,6 +46,7 @@ export function RevisionVisualDiff({ before, after, oldLabel, newLabel, definiti
   const entityKind = (visibleAfter as any)?.kind || (visibleBefore as any)?.kind || "";
   const kindLabel = (code: string) => getKindName(kinds, code, locale, tr(`catalog.kind.${code}`, code));
   const knownLabels: Record<string, string> = {
+    _lifecycle: t("editor.lifecycle.operation"),
     title: t("revisions.fieldTitle"), kind: t("revisions.fieldKind"), state: t("revisions.fieldState"),
     original_language: t("revisions.fieldOriginalLanguage"), pictures: t("revisions.fieldPictures"),
     contents: t("catalog.contents"), subjects: t("catalog.subjects"), external_links: t("catalog.externalLinks"),
@@ -105,6 +108,10 @@ export function RevisionVisualDiff({ before, after, oldLabel, newLabel, definiti
   const renderValue = (key: string, value: unknown, other: unknown, side: "old" | "new"): ReactNode => {
     if (value === undefined) return <span className="text-text-muted">{t("revisions.unsetValue")}</span>;
     if (value === null || value === "") return <span className="text-text-muted">{t("revisions.emptyValue")}</span>;
+    if (key === "_lifecycle" && isStagedLifecycle(value)) return <>
+      <LifecycleSnapshot key={value.impact_fingerprint} operation={value} />
+      {!!value.sources?.length && <div>{t("catalog.evidence")}{fieldValue("sources", value.sources)}</div>}
+    </>;
     if (key.startsWith("attributes.")) return fieldValue(key.slice(11), value);
     if (key.startsWith("translations.") && key.endsWith(".body") && typeof value === "string") {
       return <div lang={key.split(".")[1]}><MarkdownRenderer content={value} headingPrefix={`${prefix}-${side}-${key.replace(/[^\w-]/g, "-")}`}

@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useI18n } from "@/i18n/I18nProvider";
 import { useAuth } from "@/lib/authContext";
-import { can, CATALOG_RELATION_EDIT } from "@/lib/permissions";
+import { can, CATALOG_RELATION_DELETE, CATALOG_RELATION_EDIT } from "@/lib/permissions";
 import { useDefinitions, getFieldName, getRelationName } from "@/lib/definitions";
 import { mapLimit, title, type Entity } from "@/components/catalog/api";
 import { getWorkspace, type Workspace, type WorkspaceOperation } from "@/lib/api/collaboration";
@@ -23,7 +23,7 @@ import { Select } from "@/components/ui/Select";
 import { RelationCanvas } from "./RelationCanvas";
 import { optionsForPeer, relationEndpoints } from "./canvasEdges";
 import {
-  loadEditorRelations, prepareRelationWrite, relationMove, relationPeers, relationSearchText, relationWorkspaceItems,
+  canRemoveRelation, loadEditorRelations, prepareRelationWrite, relationMove, relationPeers, relationSearchText, relationWorkspaceItems,
   type EditorRelation as Relation,
 } from "./relationDesk";
 
@@ -41,6 +41,8 @@ export interface RelationDraft {
 
 interface Props {
   active?: boolean;
+  /** 当前端点不允许编辑时，仅开放正式关系删除。 */
+  deleteOnly?: boolean;
   workspaceId: string;
   workspaceVersion: number;
   onWorkspaceChange?: (workspace: Workspace) => void;
@@ -67,7 +69,7 @@ const optionKey = (o: TypeOption) => `${o.code}|${o.forward ? "f" : "r"}`;
  * 关系可携带的属性字段由关系定义的 fields 声明，创建与编辑共用同一套动态表单；
  * 同一副本中的并发写入受工作副本版本控制。
  */
-export function RelationEditorField({ active = true, workspaceId, workspaceVersion, onWorkspaceChange, entityId, entityKind,
+export function RelationEditorField({ active = true, deleteOnly = false, workspaceId, workspaceVersion, onWorkspaceChange, entityId, entityKind,
   entityTitle, initialView = "list", drafts, onDraftsChange }: Props) {
   const { t, locale } = useI18n();
   const { definitions: defs } = useDefinitions();
@@ -91,10 +93,14 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
   workspaceChange.current = onWorkspaceChange;
   const [saved, setSaved] = useState(false);
   const [uncertainCreate, setUncertainCreate] = useState(false);
-  const canWrite = can(user, CATALOG_RELATION_EDIT);
+  const canWrite = !deleteOnly && can(user, CATALOG_RELATION_EDIT);
+  const canDelete = can(user, CATALOG_RELATION_DELETE);
+  const removeLabel = (row: Relation) => t(row.workspaceCreated ? "editor.relation.undoCreate" : "editor.relation.remove");
 
   const [items, setItems] = useState<Relation[]>([]);
   const [peers, setPeers] = useState<Record<string, Entity>>({});
+  const canRemove = (row: Relation) => canRemoveRelation(row, canWrite, canDelete,
+    peers[row.source_id === entityId ? row.target_id : row.source_id]?.state);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -363,6 +369,7 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
   // 只按完整列表的同类同向次序移动，禁止名称搜索时跨过用户看不到的条目。
   const groups = useMemo(() => relationPeers(items, entityId ?? ""), [items, entityId]);
   const move = async (r: Relation, delta: -1 | 1) => {
+    if (!canWrite) return;
     const group = groups.get(r.id);
     if (!group || search.trim()) return;
     const operations = relationMove(group.siblings, group.index, delta);
@@ -384,6 +391,7 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
   };
 
   const startEdit = (r: Relation) => {
+    if (!canWrite) return;
     editingWorkspace.current = workspace.current;
     setEditing(r);
     setEditAttrs({ ...(r.attributes || {}) });
@@ -391,6 +399,7 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
   };
 
   const saveEdit = async (r: Relation) => {
+    if (!canWrite) return;
     const missing = missingRequired(r.type, editAttrs);
     if (missing.length > 0) {
       setError(
@@ -416,6 +425,7 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
 
   const remove = async (rel: Relation) => {
     setPendingRemove(null);
+    if (!canRemove(rel)) return;
     setBusy(true);
     setError("");
     try {
@@ -429,6 +439,7 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
   };
 
   const askRemove = (relation: Relation) => {
+    if (!canRemove(relation)) return;
     removeWorkspace.current = workspace.current;
     setPendingRemove(relation);
   };
@@ -579,10 +590,10 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
                     type="button"
                     onClick={() => onDraftsChange?.((drafts || []).filter((x) => x.key !== d.key))}
                     className="inline-flex shrink-0 items-center gap-1 text-xs opacity-60 hover:opacity-100 hover:text-red-600 dark:hover:text-danger"
-                    title={t("editor.relation.remove")}
+                    title={t("editor.relation.undoCreate")}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                    {t("editor.relation.remove")}
+                    {t("editor.relation.undoCreate")}
                   </button>
                 </li>
               ))}
@@ -677,7 +688,7 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
             <RelationCanvas key={JSON.stringify([entityId, workspaceId, currentPage, search, direction, relationType])}
               subjectId={entityId} subjectName={subjectName} subjectKind={entityKind}
               rows={displayed} peers={peers} peerLabel={peerLabel} peerHref={peerHref}
-              summary={attrSummary} canWrite={canWrite} locked={locked || hasAddDraft}
+              summary={attrSummary} canWrite={canWrite} canRemove={canRemove} removeLabel={removeLabel} locked={locked || hasAddDraft}
               canConnect={(id) => !!peers[id]?.kind && !!optionsForPeer(typeOptions, peers[id].kind).length}
               onConnect={focusAdd} onEdit={startEdit} onRemove={askRemove} />
             {hasAddDraft && <p className="text-xs text-text-muted">{t("editor.canvas.draft")}</p>}
@@ -687,7 +698,7 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
                 const group = groups.get(r.id)!;
                 const DirectionIcon = forward ? ArrowRight : ArrowLeft;
                 const editLabel = `${t("common.edit")} · ${peerLabel(peerId)}`;
-                const deleteLabel = `${t("editor.relation.remove")} · ${peerLabel(peerId)}`;
+                const deleteLabel = `${removeLabel(r)} · ${peerLabel(peerId)}`;
                 return (
                   <li key={r.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 px-2 py-2 hover:bg-surfaceHover @xl:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto]">
                     <div className="flex min-w-0 items-center gap-1.5 text-xs text-text-body">
@@ -702,9 +713,9 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
                       className="mf-focus col-start-1 break-words text-sm font-medium text-primary hover:underline @xl:col-start-2">
                       {peerLabel(peerId)}
                     </Link>
-                    {canWrite && (
+                    {(canWrite || canRemove(r)) && (
                       <div className="col-start-2 row-span-2 row-start-1 flex items-center gap-1 @xl:col-start-3 @xl:row-span-1 @xl:row-start-1">
-                        {group.siblings.length > 1 && ([-1, 1] as const).map((delta) => {
+                        {canWrite && group.siblings.length > 1 && ([-1, 1] as const).map((delta) => {
                           const Icon = delta < 0 ? ChevronUp : ChevronDown;
                           const hint = query ? t("editor.relationDesk.moveSearch") :
                             t(delta < 0 ? "editor.relation.moveUp" : "editor.relation.moveDown");
@@ -715,16 +726,16 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
                             </button>
                           );
                         })}
-                        {relationFieldCodes(r.type).length > 0 && (
+                        {canWrite && relationFieldCodes(r.type).length > 0 && (
                           <button type="button" className={actionClass} title={editLabel} aria-label={editLabel}
                             disabled={locked} onClick={() => startEdit(r)}>
                             <Pencil className="size-3.5" aria-hidden />
                           </button>
                         )}
-                        <button type="button" className={`${actionClass} hover:text-danger`} title={deleteLabel} aria-label={deleteLabel}
+                        {canRemove(r) && <button type="button" className={`${actionClass} hover:text-danger`} title={deleteLabel} aria-label={deleteLabel}
                           disabled={locked} onClick={() => askRemove(r)}>
                           <Trash2 className="size-3.5" aria-hidden />
-                        </button>
+                        </button>}
                       </div>
                     )}
                     <div className="col-span-full empty:hidden">{attrSummary(r)}</div>
@@ -745,7 +756,7 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
         </div>
       ))}
 
-      {/* 添加行：无写权限时整块不渲染（改为只读说明）。 */}
+      {/* 删除权限不开放新增与排序。 */}
       {canWrite ? (
       <div ref={addPanel} className="@container mt-3 space-y-2 border-t border-line pt-3" inert={busy || uncertainCreate}>
         {hasAddDraft && <div className="flex items-center justify-between gap-2 text-xs">
@@ -804,21 +815,21 @@ export function RelationEditorField({ active = true, workspaceId, workspaceVersi
         {selected && attrInputs(selected.code, addAttrs, setAddAttrs)}
       </div>
       ) : (
-        <p className="text-sm opacity-60">{t("editor.relation.noPermission")}</p>
+        <p className="text-sm text-text-muted">{t(canDelete ? "editor.relation.deleteOnly" : "editor.relation.noPermission")}</p>
       )}
 
       {/* 删除关系是破坏性动作：确认框自绘（原生 confirm 不可本地化），说明写清"与谁、哪一类关系"。 */}
-      {active && canWrite && pendingRemove && (
+      {active && pendingRemove && canRemove(pendingRemove) && (
         <ConfirmDialog
           open
-          title={t("editor.relation.remove")}
-          message={t("editor.relation.removeConfirm", {
+          title={removeLabel(pendingRemove)}
+          message={t(pendingRemove.workspaceCreated ? "editor.relation.undoCreateConfirm" : "editor.relation.removeConfirm", {
             label: defs?.relations?.[pendingRemove.type]
               ? getRelationName(defs, pendingRemove.type, pendingRemove.source_id === entityId, locale)
               : pendingRemove.type,
             peer: `${peerLabel(pendingRemove.source_id === entityId ? pendingRemove.target_id : pendingRemove.source_id)} · ${pendingRemove.id.slice(-8)}`,
           })}
-          confirmLabel={t("common.delete")}
+          confirmLabel={removeLabel(pendingRemove)}
           busy={busy}
           onClose={() => setPendingRemove(null)}
           onConfirm={() => void remove(pendingRemove)}

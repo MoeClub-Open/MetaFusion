@@ -47,7 +47,7 @@ func TestPermissionCodesAuthorizeCatalogWrites(t *testing.T) {
 		t.Fatal("member must not edit another user's published entity")
 	}
 
-	// 生命周期（删除/合并）只看 catalog.lifecycle.manage：目录编辑组被拒，目录管理员放行。
+	// 普通编辑不继承删除权限，站内生命周期管理员涵盖各项操作。
 	if _, err := s.Lifecycle(ctx, updated.ID, LifecycleEdit{ExpectedVersion: updated.Version, EditNote: "n", Sources: sources}, editor); err == nil {
 		t.Fatal("catalog_editor must not run lifecycle")
 	}
