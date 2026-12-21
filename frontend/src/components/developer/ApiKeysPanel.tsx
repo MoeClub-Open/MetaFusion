@@ -251,9 +251,15 @@ export function ApiKeysPanel({ modalOpen, onModalClose }: { modalOpen: boolean; 
         open={modalOpen || !!editing}
         token={editing}
         onClose={() => { setEditing(null); onModalClose(); }}
-        onSaved={() => { setEditing(null); setNotice(t("developer.apiKeySaved")); setReloadKey((key) => key + 1); }}
+        onSaved={(scopesChanged) => {
+          setEditing(null);
+          // 只有权限变更需要等待生效，单独改名时用普通保存提示。
+          setNotice(t(scopesChanged ? "developer.apiKeyPermissionsSaved" : "developer.apiKeySaved"));
+          setReloadKey((key) => key + 1);
+        }}
         onCreated={(created) => {
           onModalClose();
+          setNotice("");
           setReveal(created);
           setReloadKey((k) => k + 1);
         }}

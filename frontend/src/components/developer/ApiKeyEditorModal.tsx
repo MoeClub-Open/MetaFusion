@@ -12,7 +12,7 @@ import { createPersonalAccessToken, updatePersonalAccessToken, type CreatedPerso
 
 export function ApiKeyEditorModal({ open, token, onClose, onCreated, onSaved }: {
   open: boolean; token: PersonalAccessToken | null; onClose: () => void;
-  onCreated: (created: CreatedPersonalAccessToken) => void; onSaved: () => void;
+  onCreated: (created: CreatedPersonalAccessToken) => void; onSaved: (scopesChanged: boolean) => void;
 }) {
   const { t } = useI18n();
   const { user } = useAuth();
@@ -37,7 +37,7 @@ export function ApiKeyEditorModal({ open, token, onClose, onCreated, onSaved }: 
       if (token) {
         const changed = scopes.length !== token.scopes.length || scopes.some((scope) => !token.scopes.includes(scope));
         await updatePersonalAccessToken(token.id, { name: name.trim(), ...(changed ? { scopes } : {}) });
-        onSaved();
+        onSaved(changed);
       } else {
         onCreated(await createPersonalAccessToken({ name: name.trim(), scopes, ...(expiry ? { expires_in_days: expiry } : {}) }));
       }
@@ -57,9 +57,6 @@ export function ApiKeyEditorModal({ open, token, onClose, onCreated, onSaved }: 
         {[0, 30, 90, 365].map((days) => <option key={days} value={days}>{days ? t("developer.apiKeyExpiryDays", { days }) : t("developer.apiKeyExpiryNever")}</option>)}
       </select></label>}
       <PermissionScopePicker options={options} grantable={grantable} value={scopes} onChange={setScopes} disabled={busy} />
-      <p className="text-xs text-text-faint">{t("developer.apiKeyScopesHint")}</p>
-      <p className="text-xs text-text-faint">{t("developer.apiKeyReviewHint")}</p>
-      <p className="text-xs text-text-faint">{t(token ? "developer.apiKeyEditHint" : "developer.apiKeyLimitHint")}</p>
     </form>
   </Modal>;
 }
