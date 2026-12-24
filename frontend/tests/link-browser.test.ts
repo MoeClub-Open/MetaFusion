@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { edgeEditor, endpointHint, linksPath, navigateTrail, startTrail, type DeskEdge } from "../src/lib/linkBrowser";
+import { duplicateTitles, edgeEditor, endpointHint, linksPath, navigateTrail, startTrail, type DeskEdge } from "../src/lib/linkBrowser";
 
 test("经过循环路径可跳回同名起点，前进后保留每次访问的过滤条件和页码", () => {
   const a = { id: "a", label: "同名" };
@@ -51,8 +51,10 @@ test("回退后改筛选重置页码，沿新关系跳转才舍弃原前进记�
 });
 
 test("同名关系端点显示版次和短 ID，未知日期不作推断", () => {
-  assert.equal(endpointHint("id-64ce8c23", { edition_date: "2018-01-01" }), "2018-01-01 · 64ce8c23");
-  assert.equal(endpointHint("id-30f07430", { edition_date: {} }), "30f07430");
+  assert.deepEqual([...duplicateTitles(["Ray", "夜航", "Ray", "Ray"])], ["Ray"]);
+  assert.deepEqual(endpointHint("id-64ce8c23", { edition_date: "2018-01-01" }), { detail: "2018-01-01", shortId: "64ce8c23" });
+  assert.deepEqual(endpointHint("id-30f07430", { edition_date: {} }), { detail: undefined, shortId: "30f07430" });
+  assert.equal(endpointHint("id", { disambiguation: "初回版", edition_date: "2020" }).detail, "初回版");
 });
 
 test("关系浏览器在服务端按方向、类别、规则、种类、时间过滤并分页", () => {

@@ -9,8 +9,6 @@
   --desk-edge: calc(var(--cv-editor-top) + var(--desk-bar));
   color: var(--text-body-color);
   background: var(--bg-color);
-  border: 1px solid var(--line-color);
-  border-radius: var(--radius-card);
   font-size: 13px;
 }
 .header, .status, .workspace, .tabs button, .line, .current, .inspectButton {
@@ -30,6 +28,7 @@
 }
 .header svg, .columns svg { flex-shrink: 0; }
 .status { font-size: .75rem; color: var(--text-muted-color); margin-inline-end: .5rem; }
+.kind { flex: none; font-size: .75rem; color: var(--text-muted-color); }
 .columns {
   display: grid;
   grid-template-columns: clamp(11rem, 16%, 15rem) minmax(0,1fr) clamp(15rem, 20%, 21rem);
@@ -62,7 +61,6 @@
   font-weight: 600;
   margin-block-end: .25rem;
 }
-.group h3 span { font-variant-numeric: tabular-nums; color: var(--text-strong-color); }
 .workspace { padding: .875rem; border-block-end: 1px solid var(--line-color); font-weight: 600; }
 .line, .current {
   margin-inline: -.375rem;
@@ -74,6 +72,8 @@
 .line:hover, .workspace:hover, .tabs button:hover, .inspectButton:hover { background: var(--surface-hover-color); }
 .tabs button {
   text-align: left;
+  justify-content: space-between;
+  min-height: 2.5rem;
   padding: .5rem;
   border-radius: var(--radius-chip);
   line-height: 1.35;
@@ -81,9 +81,7 @@
 .tabs button[aria-selected="true"], .current, .inspectButton[aria-expanded="true"] {
   color: var(--primary-color);
   background: color-mix(in srgb, var(--primary-color) 12%, transparent);
-  font-weight: 600;
 }
-.tabs button[aria-selected="true"] { box-shadow: inset 4px 0 var(--primary-color); }
 .tabs button:focus-visible, .line:focus-visible, .inspectButton:focus-visible {
   outline: 2px solid var(--primary-color);
   outline-offset: -2px;
@@ -91,16 +89,22 @@
 .content { padding: 1rem; min-width: 0; }
 .content :global(.cv-editor-panel) > fieldset {
   background: var(--surface-color);
+  border: 0;
   min-width: 0;
   padding: 1rem;
 }
 .content :global(.cv-editor-panel) > fieldset > legend {
+  float: inline-start;
+  width: 100%;
+  margin: 0 0 .75rem;
+  padding: 0;
   color: var(--text-strong-color);
   font-family: inherit;
   font-size: .875rem;
   text-transform: none;
   letter-spacing: normal;
 }
+.content :global(.cv-editor-panel) > fieldset > legend + * { clear: both; }
 .content :global(.cv-grid) { grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: .75rem; }
 .content :global(.cv-editor-panel) label { color: var(--text-body-color); font-size: .8125rem; }
 .content :global(.cv-editor-panel) :global(.cv-hint) { color: var(--text-muted-color); opacity: 1; }
@@ -122,9 +126,7 @@
   .content :global(.article-rich-editor) :global(.article-toolbar):first-child { top: calc(var(--desk-edge) + 3.25rem); }
 }
 @container editor (width < 36rem) {
-  .status { display: none; }
+  .status, .kind { display: none; }
   .content, .content :global(.cv-editor-panel) > fieldset { padding: .625rem; }
   .header { padding-inline: .5rem; gap: .3rem; }
-  .tabs button { min-height: 2.5rem; }
-  .tabs button svg { display: none; }
 }

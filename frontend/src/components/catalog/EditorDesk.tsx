@@ -4,8 +4,7 @@ import { changeOperation } from "@/lib/lifecycle";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "antd";
-import { ArrowUpRight, Check, ChevronRight, FilePenLine, FileText, FolderGit2, GitCompare, Images,
-  Disc3, ListTree, Network, PanelRight, Save, SlidersHorizontal, type LucideIcon } from "lucide-react";
+import { ArrowUpRight, Check, ChevronRight, FilePenLine, FileText, GitCompare, Disc3, PanelRight } from "lucide-react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { getFieldName, getKindName, getRelationName, useDefinitions } from "@/lib/definitions";
 import type { Workspace, WorkspaceObject } from "@/lib/api/collaboration";
@@ -14,10 +13,6 @@ import { local, type Entity } from "./api";
 import { RevisionDiffInspector } from "./RevisionDiffInspector";
 import { editorChanges, editorObjectHref, type EditorChange } from "./editorChanges";
 import styles from "./EditorDesk.module.css";
-
-const sectionIcons: Record<string, LucideIcon> = {
-  basic: FilePenLine, article: FileText, structure: ListTree, tree: Disc3, attributes: SlidersHorizontal, media: Images, relations: Network,
-};
 
 type DeskProps = {
   editorId: string;
@@ -87,7 +82,6 @@ export function EditorDesk({ editorId, entity, baseline, workspace, assetContext
   };
   const tabs = <div role="tablist" aria-label={t("editor.sections")} className={styles.tabs}>
     {sections.map((section, index) => {
-      const Icon = sectionIcons[section.id];
       return <button key={section.id} type="button" role="tab"
         id={`${editorId}-${section.id}-tab`} aria-controls={`${editorId}-${section.id}-panel`}
         aria-selected={active === section.id} tabIndex={active === section.id ? 0 : -1}
@@ -103,20 +97,18 @@ export function EditorDesk({ editorId, entity, baseline, workspace, assetContext
           select(sections[next].id);
           document.getElementById(`${editorId}-${sections[next].id}-tab`)?.focus();
         }}>
-        <Icon size={15} aria-hidden />
         {section.label}
-        {((section.id === "tree" && treeCount > 0) || changes.some((item) => item.section === section.id)) && <span className="size-1.5 rounded-full bg-primary" aria-label={t("editor.unsaved")} />}
+        <span className={`size-1.5 shrink-0 rounded-full bg-primary ${(section.id === "tree" && treeCount > 0) || changes.some((item) => item.section === section.id) ? "" : "invisible"}`} aria-label={t("editor.unsaved")} />
       </button>;
     })}
   </div>;
 
   // 使用完整页面导航，切换同一路由的新建对象也会重读对应副本，并触发未保存离开保护。
   const workspaceLink = <a className={styles.workspace} href={`/workspaces/${workspace.id}`} title={t("collaboration.editor.openWorkspace")}>
-    <FolderGit2 size={16} aria-hidden />
     <span className="min-w-0 flex-1 truncate">{workspaceLabel}</span><ArrowUpRight size={14} aria-hidden />
   </a>;
   const documents = <div className={styles.group}>
-    <h3>{t("editor.desk.documents")}<span>{objects.length}</span></h3>
+    <h3>{t("editor.desk.documents")}</h3>
     {objects.map((obj) => {
       const label = String(obj.document?.title || obj.id);
       return obj.id === entity.id ?
@@ -129,20 +121,19 @@ export function EditorDesk({ editorId, entity, baseline, workspace, assetContext
   </div>;
 
   return <div className={styles.root}>
-    <header className={styles.header}>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-xs text-text-muted">{entity.id ? t("catalog.edit") : t("catalog.create")} · {kind}</span>
+    <header className={styles.header} aria-label={t(entity.id ? "catalog.edit" : "catalog.create")}>
+      <div className="flex min-w-0 flex-1 items-baseline gap-2">
         <h1 className="truncate text-base font-semibold text-text-strong" title={currentTitle}>{currentTitle}</h1>
+        <span className={styles.kind}>{kind}</span>
       </div>
       <span role="status" className={styles.status}>
-        {dirty ? <span className="size-1.5 rounded-full bg-primary" /> : saved && <Check size={14} />}
-        {t(dirty ? "editor.unsaved" : saved ? "collaboration.editor.saved" : "editor.draftUnchanged")}
+        {dirty ? t("editor.unsaved") : saved && <><Check size={14} aria-hidden />{t("collaboration.editor.saved")}</>}
       </span>
       <button type="button" className={styles.inspectButton} aria-label={t("editor.desk.inspector")}
         aria-expanded={inspect} aria-controls={`${editorId}-inspect`} onClick={() => setInspect((value) => !value)}>
         <PanelRight size={16} aria-hidden />{changeCount > 0 && <span>{changeCount}</span>}
       </button>
-      <Button type="primary" htmlType="submit" icon={<Save size={15} />} disabled={saveDisabled} loading={saving}>
+      <Button type="primary" htmlType="submit" disabled={saveDisabled} loading={saving}>
         {t(saving ? "catalog.saving" : "collaboration.editor.save")}
       </Button>
     </header>
@@ -157,18 +148,8 @@ export function EditorDesk({ editorId, entity, baseline, workspace, assetContext
 
       <aside className={styles.inspector} data-open={inspect} id={`${editorId}-inspect`} aria-label={t("editor.desk.inspector")}>
         <div className={styles.small}>{workspaceLink}</div>
-        <section className={styles.group}>
-          <h3>{t("editor.desk.current")}</h3>
-          <p className="break-words font-semibold text-text-strong">{currentTitle}</p>
-          <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
-            <span>{kind}</span>{entity.id && <span className="font-mono">v{entity.version}</span>}
-            {entity.original_language && <span>{entity.original_language}</span>}
-          </div>
-          {entity.id && <p className="select-all break-all font-mono text-[11px] text-text-muted">{entity.id}</p>}
-        </section>
-        <section className={styles.group}>
-          <h3>{t("editor.desk.unsaved")}<span>{changeCount}</span></h3>
-          {!changeCount && <p className="text-xs text-text-muted">{t(saved ? "collaboration.editor.saved" : "collaboration.noChanges")}</p>}
+        {changeCount > 0 && <section className={styles.group}>
+          <h3>{t("editor.desk.unsaved")}</h3>
           {treeCount > 0 && <button type="button" onClick={() => select("tree")} className={styles.line}>
             <Disc3 size={14} /><span className="flex-1">{t("releaseTree.pending", { count: treeCount })}</span><ChevronRight size={13} />
           </button>}
@@ -180,26 +161,29 @@ export function EditorDesk({ editorId, entity, baseline, workspace, assetContext
             <ChevronRight size={13} aria-hidden />
           </button>)}
           {changes.some((item) => item.section !== "relations") && <Button onClick={() => setDiff("local")} block icon={<GitCompare size={14} />}>{t("editor.desk.compare")}</Button>}
-        </section>
+        </section>}
 
-        <section className={styles.group}>
-          <h3>{t("editor.desk.staged")}<span>{staged.length}</span></h3>
-          {!staged.length && <p className="text-xs text-text-muted">{t("collaboration.noChanges")}</p>}
+        {staged.length > 0 && <section className={styles.group}>
+          <h3>{t("editor.desk.staged")}</h3>
           {staged.map((obj) => {
             const doc = obj.document ?? obj.committed ?? obj.base;
             const label = obj.target === "relation" && typeof doc?.type === "string" ?
               getRelationName(definitions, doc.type, true, locale) : String(doc?.title || obj.id);
             return <button key={obj.id} type="button" className={styles.line} onClick={() => setDiff(obj)}
-              title={`${t("collaboration.viewDiff")} · ${label} · ${obj.id}`}>
+              title={`${t("collaboration.viewDiff")}\n${label}\n${obj.id}`}>
               <GitCompare size={14} aria-hidden />
               <span className="flex-1 truncate">{label}</span>
               <span className="text-xs text-text-muted">{t(changeOperation(obj.committed, obj.document))}</span>
             </button>;
           })}
-          <a className="inline-flex items-center gap-1 py-1 font-medium text-primary hover:underline" href={`/workspaces/${workspace.id}`}>
-            {t("collaboration.editor.openWorkspace")}<ArrowUpRight size={14} aria-hidden />
-          </a>
-        </section>
+        </section>}
+        {entity.id && <section className={styles.group} aria-label={t("editor.desk.current")}>
+          <div className="flex items-center justify-between text-xs text-text-muted">
+            <span>{t("admin.entities.colVersion")} {entity.version}</span>
+            <span>{entity.original_language}</span>
+          </div>
+          <p className="select-all font-mono text-[11px] text-text-muted [overflow-wrap:anywhere]">{entity.id}</p>
+        </section>}
         <div className={styles.small}>{documents}</div>
       </aside>
     </div>

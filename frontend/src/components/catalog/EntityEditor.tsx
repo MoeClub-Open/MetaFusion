@@ -856,7 +856,7 @@ export function EntityEditor({
                   {tag}
                   <button
                     type="button"
-                    aria-label={`${tag} · ${t("catalog.remove")}`}
+                    aria-label={`${t("catalog.remove")} ${tag}`}
                     onClick={() => setTags(tags.filter((v) => v !== tag))}
                   >
                     ×
@@ -865,15 +865,10 @@ export function EntityEditor({
               ))}
             </div>
           )}
-          <p className="cv-hint">{t("catalog.tagsHint")}</p>
         </div>
       </fieldset>
       <fieldset data-editor-field="translations" tabIndex={-1}>
         <legend>{t("catalog.translations")}</legend>
-        {/* 语种选择器 + 当前语种字段：语种一多不再每语种铺一块。
-            下拉选项来自已添加语种；新增语种走可搜索的语言选择器（不必知道代码）。 */}
-        {/* 语种切换：已有语种以 chip 直接点击切换（下方 chips），新增语种走可搜索的
-            LanguagePicker（不必知道代码）。不再保留冗余的原生下拉。 */}
         <div className="cv-row cv-localebar">
           <LanguagePicker
             selected={localeCodes}
@@ -883,8 +878,8 @@ export function EntityEditor({
             variant="field"
           />
         </div>
-        {/* 已添加语种 chips：点击切换、× 删除；原始语言行不可删（题名只读，来自基础题名）。 */}
-        <div className="cv-localechips">
+        {/* 只有原始语言时无需切换。单独添加的其他语种仍需保留删除入口。 */}
+        {(localeCodes.length > 1 || (activeLocale && !isOriginalLocale)) && <div className="cv-localechips">
           {localeCodes.map((loc) => {
             const isOriginal = loc === e.original_language;
             return (
@@ -898,12 +893,12 @@ export function EntityEditor({
                   onClick={() => setLocalePick(loc)}
                 >
                   {localeLabel(loc)}
-                  {isOriginal && ` · ${t("revisions.fieldOriginalLanguage")}`}
+                  {isOriginal && <span className="ml-2 text-text-muted">{t("revisions.fieldOriginalLanguage")}</span>}
                 </button>
                 {!isOriginal && (
                   <button
                     type="button"
-                    aria-label={`${loc} · ${t("catalog.remove")}`}
+                    aria-label={`${t("catalog.remove")} ${localeLabel(loc)}`}
                     onClick={() => removeLocale(loc)}
                   >
                     ×
@@ -912,27 +907,17 @@ export function EntityEditor({
               </span>
             );
           })}
-        </div>
-        {activeLocale ? (
-          /* 原始语言与其它语种共用一套字段（题名/简介/别名），只是原始语言的题名只读：
-             原语言简介必须落在 translations[original_language].summary，
-             曾把简介写进别名字段，多语言简介等于缺失。 */
-          <div className="cv-group">
-            <strong>{localeLabel(activeLocale)}</strong>{" "}
-            {isOriginalLocale && (
-              <span className="text-xs opacity-60">
-                {t("revisions.fieldOriginalLanguage")}
-              </span>
-            )}
-            <label>
+        </div>}
+        {activeLocale && (
+          /* 原始题名只在基础信息中编辑，原文简介和别名仍写入对应语种。 */
+          <div className="mt-3 flex min-w-0 flex-col gap-3" role="group" aria-label={localeLabel(activeLocale)}>
+            {!isOriginalLocale && <label>
               {t("catalog.title")}
               <input
-                aria-label={`${activeLocale} · ${t("catalog.title")}`}
-                value={isOriginalLocale ? e.title : activeTr.title}
-                disabled={isOriginalLocale}
+                value={activeTr.title}
                 onChange={(x) => setTranslation({ title: x.target.value })}
               />
-              {!isOriginalLocale && (activeTr.title || "").trim() && (
+              {(activeTr.title || "").trim() && (
                 <button
                   type="button"
                   onClick={() => archiveFormerName(activeTr.title || "", activeLocale, !!activeTr.nonofficial)}
@@ -941,7 +926,7 @@ export function EntityEditor({
                   {t("temporal.archiveFormerTitle")}
                 </button>
               )}
-            </label>
+            </label>}
             {!isOriginalLocale && (
               <label className="inline-flex items-center gap-2 text-xs">
                 <input
@@ -955,7 +940,6 @@ export function EntityEditor({
             <label>
               {t("catalog.summary")}
               <textarea
-                aria-label={`${activeLocale} · ${t("catalog.summary")}`}
                 value={activeTr.summary || ""}
                 onChange={(x) => setTranslation({ summary: x.target.value })}
               />
@@ -963,7 +947,6 @@ export function EntityEditor({
             <label>
               {t("catalog.aliases")}
               <textarea
-                aria-label={`${activeLocale} · ${t("catalog.aliases")}`}
                 value={(activeTr.aliases || []).join("\n")}
                 onChange={(x) =>
                   setTranslation({ aliases: x.target.value.split("\n").filter(Boolean) })
@@ -973,7 +956,6 @@ export function EntityEditor({
             <label>
               {t("catalog.nonofficialAliases")}
               <textarea
-                aria-label={`${activeLocale} · ${t("catalog.nonofficialAliases")}`}
                 value={(activeTr.nonofficial_aliases || []).join("\n")}
                 onChange={(x) =>
                   setTranslation({ nonofficial_aliases: x.target.value.split("\n").filter(Boolean) })
@@ -981,10 +963,7 @@ export function EntityEditor({
               />
             </label>
           </div>
-        ) : (
-          <p className="cv-hint">{t("catalog.translationEmpty")}</p>
         )}
-        <p className="text-xs opacity-60">{t("catalog.translationHint")}</p>
       </fieldset>
       </EditorPanel>
       <EditorPanel name="article" active={activeSection} editorId={editorId}>
@@ -996,8 +975,8 @@ export function EntityEditor({
             <LanguagePicker selected={localeCodes} onSelect={addLocale} label={t("catalog.addLocale")}
               ariaLabel={t("catalog.addLocale")} variant="field" />
           </div>
-          {activeLocale ? <ArticleEditor key={activeLocale} value={activeTr.body || ""} locale={activeLocale}
-            assetContext={workspaceAssetContext} onChange={(body) => setTranslation({ body })} /> : <p className="cv-hint">{t("catalog.translationEmpty")}</p>}
+          {activeLocale && <ArticleEditor key={activeLocale} value={activeTr.body || ""} locale={activeLocale}
+            assetContext={workspaceAssetContext} onChange={(body) => setTranslation({ body })} />}
         </fieldset>
       </EditorPanel>
       {/* 结构区仅在当前层级有字段或收录入口时显示。 */}

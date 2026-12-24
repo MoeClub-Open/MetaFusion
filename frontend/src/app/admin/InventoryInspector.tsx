@@ -13,6 +13,8 @@ import { isCompatibleMergeTarget } from "@/lib/mergeTarget";
 import { safeExternalAuthorityURL } from "@/lib/externalAuthorityURL";
 import { FieldValue } from "@/components/catalog/TemplateAttributeSections";
 import { RelationshipBrowser } from "@/components/workbench/RelationshipBrowser";
+import { EntryHint } from "@/components/workbench/EntryHint";
+import { duplicateTitles } from "@/lib/linkBrowser";
 import { equivalentValue, inventoryLanguage, type InventoryRecord } from "./entityInventory";
 
 type InspectorProps = {
@@ -31,10 +33,13 @@ export function InventoryInspector({ records, known, onMerge }: InspectorProps) 
   const compare = Boolean(right);
   const active = left.state === "active";
   const canMerge = can(user, CATALOG_ENTITY_MERGE) && active && (!compare || isCompatibleMergeTarget(left, right));
+  const duplicates = duplicateTitles([...known.values()].map(row => row.title));
   const reference = (id: string) => {
-    const name = known.get(id)?.title;
+    const entry = known.get(id);
     return <Link className="text-primary hover:underline" prefetch={false}
-      href={`/catalog/${id}`} title={id}>{name ? `${name} · ${id.slice(-8)}` : id}</Link>;
+      href={`/catalog/${id}`} title={id}>{entry?.title || id}
+      {entry && duplicates.has(entry.title) && <EntryHint id={id} attributes={entry.attributes} />}
+    </Link>;
   };
   const rows: { key: string; label: string; cells: ReactNode[]; changed: boolean }[] = [];
 
@@ -73,11 +78,11 @@ export function InventoryInspector({ records, known, onMerge }: InspectorProps) 
       entries.map((entry, index) => {
         const id = "work_id" in entry ? entry.work_id : entry.expression_id;
         const qualifiers = "work_id" in entry ? entry.role : entry.locator;
-        return <div key={index} className="mb-1 break-all">
-          {entry.position} · {reference(id)}
+        return <div key={index} className="mb-1 [overflow-wrap:anywhere]">
+          <div className="flex gap-2"><span className="text-text-muted tabular-nums">{entry.position}</span>{reference(id)}</div>
           {typeof qualifiers === "string" && <div>{qualifiers}</div>}
           {Object.entries({ ...(typeof qualifiers === "object" ? qualifiers : {}), ...entry.attributes }).map(([code, value]) =>
-            <div key={code}>{getFieldName(definitions, code, locale)} · <FieldValue code={code} value={value}
+            <div key={code} className="flex flex-wrap gap-x-2"><span className="text-text-muted">{getFieldName(definitions, code, locale)}</span><FieldValue code={code} value={value}
               defs={definitions} locale={locale} resolveReferences={false} includeHidden /></div>)}
         </div>;
       }));
@@ -89,8 +94,9 @@ export function InventoryInspector({ records, known, onMerge }: InspectorProps) 
       return item && { title: item.title, nonofficial: !!item.nonofficial, aliases: item.aliases ?? [], other: item.nonofficial_aliases ?? [] };
     }, (names) => names ? <>
       <div>{names.title || "—"} {names.nonofficial && <span className="text-text-muted">{t("entity.titles.nonofficialBadge")}</span>}</div>
-      {!!names.aliases.length && <div className="text-text-muted">{names.aliases.join(" · ")}</div>}
-      {!!names.other.length && <div>{t("catalog.nonofficialAliasesShort")} · {names.other.join(" · ")}</div>}
+      {!!names.aliases.length && <ul className="text-text-muted">{names.aliases.map((name, i) => <li key={i}>{name}</li>)}</ul>}
+      {!!names.other.length && <div><span className="text-text-muted">{t("catalog.nonofficialAliasesShort")}</span>
+        <ul>{names.other.map((name, i) => <li key={i}>{name}</li>)}</ul></div>}
     </> : "—");
   }
   for (const key of new Set(records.flatMap((row) => Object.keys(row.attributes ?? {})))) {
@@ -100,9 +106,10 @@ export function InventoryInspector({ records, known, onMerge }: InspectorProps) 
   if (records.some((row) => row.external_links?.length)) {
     add("links", t("catalog.externalLinks"), (row) => row.external_links?.map(({ kind, external_id, url }) => ({ kind, external_id, url })),
       (links) => !links?.length ? "—" : links.map(({ kind, external_id, url }, i) => (
-        <div key={i}>{url && safeExternalAuthorityURL(url)
-          ? <a href={url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">{kind} · {external_id || url}</a>
-          : <span>{kind} · {external_id || url}</span>}</div>
+        <div key={i} className="flex flex-wrap gap-x-2 [overflow-wrap:anywhere]"><span className="text-text-muted">{kind}</span>
+          {url && safeExternalAuthorityURL(url)
+            ? <a href={url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">{external_id || url}</a>
+            : <span>{external_id || url}</span>}</div>
       )));
   }
 
@@ -125,7 +132,7 @@ export function InventoryInspector({ records, known, onMerge }: InspectorProps) 
         ...(active ? [{ value: "relations", label: t("entity.page.relationsTitle") }] : []),
         { value: "raw", label: t("admin.browser.raw") },
       ]} /></div>}
-    {tab === "relations" && active && <RelationshipBrowser subjectId={left.id} />}
+    {tab === "relations" && active && <RelationshipBrowser subjectId={left.id} subjectLabel={left.title} />}
     {tab === "raw" && <pre className="whitespace-pre-wrap break-all bg-surfaceSubtle rounded-control p-3 text-xs">{JSON.stringify(left, null, 2)}</pre>}
     {tab === "fields" && <div className="divide-y divide-line-subtle border-y border-line-subtle">
       {!rows.length && <p className="py-3 text-text-muted">{t("admin.browser.noChanges")}</p>}

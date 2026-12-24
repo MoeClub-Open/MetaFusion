@@ -230,7 +230,6 @@
 /* 自由标签输入（替代原"类型"勾选）：输入框 + chips，回车/逗号新增、× 删除。
    规则放在通用按钮样式之后，chips 内的 × 按钮才不被 button:not(.cv-primary) 的边框盖住。 */
 .cv-form .cv-tags { margin-top: 0.55rem; }
-.cv-form .cv-tags > label { max-width: 26rem; }
 .cv-form .cv-taglist {
   display: flex;
   flex-wrap: wrap;
@@ -293,7 +292,6 @@
 }
 .cv-form .cv-localechip.is-active > button:first-child {
   color: var(--primary-color);
-  font-weight: 600;
 }
 .cv-form .cv-localechip button:hover { color: var(--primary-color); }
 .cv-form .cv-error {

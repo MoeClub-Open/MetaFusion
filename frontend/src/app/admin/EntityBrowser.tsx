@@ -3,14 +3,15 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Button, Drawer, Grid, Input, Select, Table, Tag, type TableColumnsType } from "antd";
-import { Columns3, GitCompareArrows, Plus, RefreshCw, Search, X } from "lucide-react";
+import { ChevronRight, Columns3, GitCompareArrows, Plus, RefreshCw, Search, X } from "lucide-react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { getFieldName, getKindName, resolveKindOptions, useDefinitions } from "@/lib/definitions";
 import { fetchApi } from "@/lib/api";
 import { useAuth } from "@/lib/authContext";
 import { can, CATALOG_ENTITY_EDIT } from "@/lib/permissions";
 import { languageNativeName } from "@/lib/languages";
-import { endpointHint } from "@/lib/linkBrowser";
+import { duplicateTitles } from "@/lib/linkBrowser";
+import { EntryHint } from "@/components/workbench/EntryHint";
 import { searchInputLimitProps } from "@/lib/searchQuery";
 import { FieldValue } from "@/components/catalog/TemplateAttributeSections";
 import {
@@ -45,9 +46,8 @@ export function EntityBrowser({ active, query, onQuery, onMerge }: BrowserProps)
   const records = comparing ? selected : focused ? [focused] : [];
   // 已选记录可能来自另一页。复用当前数据解析结构引用，不为每行额外发起详情请求。
   const known = new Map([...selected, ...(data?.items ?? [])].map((row) => [row.id, row]));
-  const titles = new Map<string, number>();
-  for (const row of known.values()) titles.set(row.title, (titles.get(row.title) ?? 0) + 1);
-  const hint = (row: InventoryRecord) => (titles.get(row.title) ?? 0) > 1 ? endpointHint(row.id, row.attributes) : "";
+  const duplicates = duplicateTitles([...known.values()].map(row => row.title));
+  const togglePreview = (id: string) => setPreview(current => current === id ? undefined : id);
   const close = () => setPreview(undefined);
   const kindName = (code: string) => getKindName(kinds, code, locale, tr("catalog.kind." + code, code));
   const statusName = (state: string) => state === "active" ? t("admin.entities.stateActive") : tr("catalog.state." + state, state);
@@ -86,18 +86,18 @@ export function EntityBrowser({ active, query, onQuery, onMerge }: BrowserProps)
     {
       key: "title", title: t("admin.entities.colTitle"),
       render: (_, row) => <button type="button" aria-expanded={focused?.id === row.id}
-        className="mf-focus block w-full cursor-pointer text-left font-medium break-words text-text-strong hover:text-primary"
-        onClick={() => setPreview(row.id === preview ? undefined : row.id)}>
-        <span className="line-clamp-2" title={row.title}>{row.title || row.id}</span>
-        {hint(row) && <span className="block truncate text-xs font-normal text-text-muted" title={row.id}>{hint(row)}</span>}
+        className="mf-focus flex w-full cursor-pointer items-center gap-2 text-left font-medium text-text-strong hover:text-primary"
+        onClick={() => togglePreview(row.id)}>
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+          <span className="line-clamp-2" title={row.title}>{row.title || row.id}</span>
+          {duplicates.has(row.title) && <EntryHint id={row.id} attributes={row.attributes} />}
+        </span>
+        <ChevronRight className="size-4 shrink-0 text-text-muted" aria-hidden />
       </button>,
     },
     { key: "kind", title: t("admin.entities.colKind"), width: 112, render: (_, row) => kindName(row.kind) },
     { key: "state", title: t("admin.entities.colStatus"), width: 110, render: (_, row) =>
-      <span className="inline-flex items-center gap-1.5">
-        <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${row.state === "active" ? "bg-success" : row.state === "deleted" ? "bg-danger" : "bg-alt"}`} />
-        {statusName(row.state)}
-      </span> },
+      <span className={row.state === "deleted" ? "text-danger" : "text-text-muted"}>{statusName(row.state)}</span> },
     ...dynamic.map((key) => ({
       key, title: labels.get(key), width: 148,
       render: (_: unknown, row: InventoryRecord) => {
@@ -110,9 +110,7 @@ export function EntityBrowser({ active, query, onQuery, onMerge }: BrowserProps)
         </div>;
       },
     })),
-    { key: "version", title: t("admin.entities.colVersion"), width: 80, render: (_, row) => <span className="font-mono text-xs text-text-muted">{row.version}</span> },
-    { key: "actions", title: t("admin.entities.colActions"), width: 112, render: (_, row) =>
-      <Button type="link" onClick={() => setPreview(row.id)}>{t("admin.entities.record")}</Button> },
+    { key: "version", title: t("admin.entities.colVersion"), width: 80, render: (_, row) => <span className="tabular-nums text-xs text-text-muted">{row.version}</span> },
   ];
 
   const panel = records.length > 0 && active &&
@@ -121,7 +119,6 @@ export function EntityBrowser({ active, query, onQuery, onMerge }: BrowserProps)
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="flex items-baseline gap-2 text-lg font-semibold text-text-strong">
         {t("admin.entities.title")}
-        {data && <span className="text-xs font-normal text-text-muted tabular-nums">{t("admin.browser.count", { count: data.total.toLocaleString(locale) })}</span>}
       </h2>
       <div className="flex gap-2">
         <Button onClick={refreshPage} icon={<RefreshCw size={14} />} aria-label={t("common.refresh")} title={t("common.refresh")} />
@@ -147,7 +144,7 @@ export function EntityBrowser({ active, query, onQuery, onMerge }: BrowserProps)
       <Select aria-label={t("admin.entities.colStatus")} value={state} disabled={states.length === 1} className="min-w-32 flex-1 sm:flex-none"
         options={states.map((state) => ({ value: state, label: state === "all" ? t("admin.entities.allStates") : statusName(state) }))}
         onChange={(state) => filter({ state })} />
-      <Select mode="multiple" allowClear maxTagCount={0} maxTagPlaceholder={() => t("admin.browser.columns") + " · " + dynamic.length}
+      <Select mode="multiple" allowClear maxTagCount={0} maxTagPlaceholder={() => t("admin.browser.columns")}
         aria-label={t("admin.browser.columns")} placeholder={t("admin.browser.columns")} className="w-40"
         prefix={<Columns3 size={14} />} popupMatchSelectWidth={264} showSearch={{ optionFilterProp: "label" }}
         value={dynamic} options={options} onChange={setExtra} />
@@ -160,11 +157,10 @@ export function EntityBrowser({ active, query, onQuery, onMerge }: BrowserProps)
       <span className="text-text-body">{t("admin.browser.selected", { count: selected.length })}</span>
       {selected.map((row) => <Tag key={row.id} closable onClose={() => setSelected((rows) => rows.filter((item) => item.id !== row.id))}>
         <span className="inline-block max-w-40 truncate align-middle" title={row.title}>{row.title}</span>
-        {hint(row) && <span className="ml-1 font-mono" title={row.id}>{row.id.slice(-8)}</span>}
+        {duplicates.has(row.title) && <code className="ml-1" title={row.id}>{row.id.slice(-8)}</code>}
       </Tag>)}
-      <Button icon={<GitCompareArrows size={14} />} disabled={selected.length !== 2} onClick={() => setPreview("compare")}>{t("admin.browser.compare")}</Button>
+      <Button icon={<GitCompareArrows size={14} />} title={t("admin.browser.compareHint")} disabled={selected.length !== 2} onClick={() => setPreview("compare")}>{t("admin.browser.compare")}</Button>
       <Button type="text" onClick={() => setSelected([])}>{t("admin.browser.clear")}</Button>
-      <span className="text-text-muted">{t("admin.browser.compareHint")}</span>
     </div>}
     <div className="flex min-w-0 items-start gap-3">
       <div className="min-w-0 flex-1 space-y-2">
@@ -173,17 +169,22 @@ export function EntityBrowser({ active, query, onQuery, onMerge }: BrowserProps)
           <Button onClick={refreshPage}>{t("catalog.retry")}</Button>
         </div> : <Table<InventoryRecord> size="small" rowKey="id" tableLayout="fixed"
           loading={!data} dataSource={data?.items} pagination={false}
-          scroll={{ x: 680 + dynamic.length * 148 }} columns={columns}
+          scroll={{ x: 568 + dynamic.length * 148 }} columns={columns}
           locale={{ emptyText: data ? t("catalog.emptyTitle") : t("catalog.loading") }}
-          rowClassName={(row) => row.id === focused?.id ? "bg-primary/10" : ""}
+          rowClassName={(row) => row.id === focused?.id ? "cursor-pointer bg-primary/10" : "cursor-pointer"}
+          onRow={row => ({ onClick: event => {
+            // 复选框、行内链接和标题按钮各自处理点击，拖选文字也不打开预览。
+            if ((event.target as Element).closest("button, a, input, label, .ant-table-selection-column") || window.getSelection()?.type === "Range") return;
+            togglePreview(row.id);
+          } })}
           rowSelection={{
             selectedRowKeys: selected.map((row) => row.id), preserveSelectedRowKeys: true,
             hideSelectAll: true, columnWidth: 40,
-            getCheckboxProps: (row) => ({ "aria-label": [row.title, hint(row)].filter(Boolean).join(" · "), disabled: selected.length >= 2 && !selected.some((item) => item.id === row.id) }),
+            getCheckboxProps: (row) => ({ "aria-label": duplicates.has(row.title) ? `${row.title} ${row.id.slice(-8)}` : row.title, disabled: selected.length >= 2 && !selected.some((item) => item.id === row.id) }),
             onChange: (keys) => setSelected((rows) => updateSelection(rows, data?.items ?? [], keys.map(String))),
           }}
         />}
-        {data && data.total > 0 && <footer className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted">
+        {data && (query.page > 1 || data.has_more) && <footer className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted">
           <span>{t("admin.pagination", { page: query.page, pages: Math.ceil(data.total / PAGE_SIZE), total: data.total })}</span>
           <div className="flex gap-2">
             <Button disabled={query.page <= 1} onClick={() => filter({ page: query.page - 1 })}>{t("catalog.prevPage")}</Button>

@@ -57,11 +57,21 @@ export function navigateTrail({ visits, index }: Trail, action: Navigation): Tra
   return { visits: next, index };
 }
 
-// 用实际版次信息和 UUID 尾部区分同名对象。时间有序 UUID 的前缀经常相同。
+// 用界面实际显示的名称判重，避免不同语言的同名条目无法区分。
+export function duplicateTitles(labels: Iterable<string>) {
+  const seen = new Set<string>(), duplicates = new Set<string>();
+  for (const label of labels) {
+    if (seen.has(label)) duplicates.add(label);
+    seen.add(label);
+  }
+  return duplicates;
+}
+
+// 版次与短 ID 分开排版。时间有序 UUID 的前缀经常相同。
 export function endpointHint(id: string, attributes?: Record<string, unknown>) {
   const detail = [attributes?.disambiguation, attributes?.edition_date]
     .find((value): value is string => typeof value === "string" && !!value.trim());
-  return [detail, id.slice(-8)].filter(Boolean).join(" · ");
+  return { detail, shortId: id.slice(-8) };
 }
 
 // 所有类别都在服务端过滤后分页，不能把公开详情的 300 条预览当完整数据。

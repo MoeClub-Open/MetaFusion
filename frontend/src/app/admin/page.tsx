@@ -104,12 +104,11 @@ export default function AdminPage() {
           <Link href="/home" aria-label={t("admin.console.backToSite")} title={t("admin.console.backToSite")} className="flex h-11 w-11 shrink-0 items-center justify-center gap-1 text-xs text-text-muted hover:text-text-strong sm:w-auto">
             <ArrowLeft className="h-4 w-4" /><span className="hidden sm:inline">{t("admin.console.backToSite")}</span>
           </Link>
-          <span className="hidden text-text-faint sm:inline">/</span>
           <h1 className="truncate text-sm font-semibold">{t("admin.workspace.title")}</h1>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <LocaleSwitcher compact /><ThemeModeSwitcher /><ThemePicker />
-          <span className="hidden max-w-40 truncate rounded border border-primary/30 bg-primary/20 px-2 py-0.5 font-mono text-xs text-primary sm:inline-flex">{user.username}</span>
+          <span className="hidden truncate text-sm text-text-muted sm:inline">{user.username}</span>
         </div>
       </PageContainer>
       <PageContainer width="workspace">
@@ -117,7 +116,7 @@ export default function AdminPage() {
           {permitted.map((workspace) => {
             const Icon = workspaceIcons[workspace];
             return <button key={workspace} type="button" aria-current={active === workspace ? "page" : undefined} onClick={() => selectWorkspace(workspace)}
-              className={`mf-focus inline-flex items-center gap-2 shrink-0 whitespace-nowrap border-b-2 px-3 text-sm transition-colors ${active === workspace ? "border-primary font-semibold text-primary bg-primary/5" : "border-transparent text-text-muted hover:text-text-strong hover:bg-surfaceHover"}`}>
+              className={`mf-focus inline-flex items-center gap-2 shrink-0 whitespace-nowrap border-b-2 px-3 text-sm transition-colors ${active === workspace ? "border-primary text-primary" : "border-transparent text-text-muted hover:text-text-strong hover:bg-surfaceHover"}`}>
               <Icon className="size-4" aria-hidden />{t(WORKSPACE_LABELS[workspace])}
             </button>;
           })}

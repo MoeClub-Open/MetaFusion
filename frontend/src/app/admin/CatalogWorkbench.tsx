@@ -181,7 +181,7 @@ export function CatalogWorkbench({ active }: { active: boolean }) {
                       type="button"
                       aria-current={active ? "page" : undefined}
                       onClick={() => selectTab(item.id)}
-                      className={`mf-focus w-full flex min-h-10 items-center gap-3 px-4 py-2 text-sm text-left transition-colors ${compactNav ? "justify-center" : ""} ${active ? "bg-surfaceHover text-text-strong font-semibold shadow-[inset_4px_0_var(--primary-color)]" : "text-text-body hover:text-text-strong hover:bg-surfaceHover"}`}
+                      className={`mf-focus w-full flex min-h-10 items-center gap-3 px-4 py-2 text-sm text-left transition-colors ${compactNav ? "justify-center" : ""} ${active ? "bg-primary/10 text-primary" : "text-text-body hover:text-text-strong hover:bg-surfaceHover"}`}
                     >
                       <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
                       <span className={compactNav ? "sr-only" : "flex-1"}>{t(item.labelKey)}</span>
