@@ -757,6 +757,7 @@
   "catalog.definitionEmpty": "没有匹配的定义",
   "catalog.pictures": "图片引用",
   "catalog.imageUrl": "图片网址",
+  "catalog.upload": "上传图片",
   "catalog.removeDefinition": "移除定义（已有引用时保存将被拒绝）",
   "catalog.fieldType": "字段类型",
   "catalog.enabled": "启用",

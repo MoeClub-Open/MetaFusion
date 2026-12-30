@@ -757,6 +757,7 @@
   "catalog.definitionEmpty": "一致する定義はありません",
   "catalog.pictures": "画像の参照",
   "catalog.imageUrl": "画像URL",
+  "catalog.upload": "画像をアップロード",
   "catalog.removeDefinition": "定義を削除（参照中は保存できません）",
   "catalog.fieldType": "フィールドの種類",
   "catalog.enabled": "有効",

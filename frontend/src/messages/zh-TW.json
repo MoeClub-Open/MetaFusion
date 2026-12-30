@@ -757,6 +757,7 @@
   "catalog.definitionEmpty": "沒有符合條件的定義",
   "catalog.pictures": "圖片引用",
   "catalog.imageUrl": "圖片網址",
+  "catalog.upload": "上傳圖片",
   "catalog.removeDefinition": "移除定義（已有引用時儲存將被拒絕）",
   "catalog.fieldType": "欄位類型",
   "catalog.enabled": "啟用",

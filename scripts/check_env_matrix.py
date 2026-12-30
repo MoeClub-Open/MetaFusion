@@ -59,6 +59,8 @@ ALLOWED_INFRA = {
     "RUSTFS_ACCESS_KEY": "rustfs 容器自己读的凭据 canonical 名",
     "RUSTFS_SECRET_KEY": "rustfs 容器自己读的凭据 canonical 名",
     "RUSTFS_STORAGE_DIR": "rustfs 容器的数据目录",
+    "RUSTFS_SCANNER_ENABLED": "rustfs 容器自己的后台 scanner 运行开关（影响生命周期与复制扫描）",
+    "RUSTFS_HEAL_ENABLED": "rustfs 容器自己的后台 heal manager 运行开关（与 scanner 开关共同控制维护）",
     "discovery.type": "opensearch 单节点模式配置",
     "OPENSEARCH_JAVA_OPTS": "opensearch 堆参数",
     "DISABLE_INSTALL_DEMO_CONFIG": "opensearch 演示配置开关",

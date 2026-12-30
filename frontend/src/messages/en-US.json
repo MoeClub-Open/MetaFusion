@@ -757,6 +757,7 @@
   "catalog.definitionEmpty": "No matching definitions",
   "catalog.pictures": "Image references",
   "catalog.imageUrl": "Image URL",
+  "catalog.upload": "Upload image",
   "catalog.removeDefinition": "Remove definition (saving fails if it is referenced)",
   "catalog.fieldType": "Field type",
   "catalog.enabled": "Enabled",
