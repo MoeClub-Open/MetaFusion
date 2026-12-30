@@ -131,7 +131,6 @@ services:
       # NEXT_PUBLIC_* 是**构建期内联**：必须在 build 阶段传，运行期 environment 无效。
       # 留空即前端按同源网关路径工作（当前部署形态）；要指向外部服务域名再填。
       args:
-        NEXT_PUBLIC_RESOURCE_STATION_URL: ${NEXT_PUBLIC_RESOURCE_STATION_URL:-}
         NEXT_PUBLIC_DOCS_URL: ${NEXT_PUBLIC_DOCS_URL:-}
     container_name: metafusion-frontend
     restart: unless-stopped
@@ -498,11 +497,8 @@ services:
       - DATABASE_URL=${STORAGE_DATABASE_URL:?STORAGE_DATABASE_URL must be set}
       - STORAGE_ROOT=/app/storage-data
       # 上传与回读校验的上限：代码默认 0 = 不限制，编排必须显式收口，否则只剩网关
-      # client_max_body_size 的 1 GiB 兜底（2026-09 审计 ops#30 / storage S24）。
-      # 取值与网关对齐：上传上限 = 网关的 1024m；回读校验是 complete 阶段整份读回，
-      # 超时就按 600s（= 网关 storage 段的 proxy_read_timeout）封顶，超限显式失败。
-      # 主站默认仅接收目录受管基础视觉素材（封面、封底、手册内页等位图），不存储作品本体。
-      - STORAGE_CATALOG_ASSETS_ONLY=${STORAGE_CATALOG_ASSETS_ONLY:-true}
+      # 图片类型由服务端校验，目录引用随工作副本合入生效。
+      - STORAGE_CATALOG_ASSETS_ONLY=true
       - STORAGE_MAX_UPLOAD_MB=${STORAGE_MAX_UPLOAD_MB:-64}
       - STORAGE_VERIFY_MAX_MB=${STORAGE_VERIFY_MAX_MB:-64}
       - STORAGE_VERIFY_TIMEOUT_SECONDS=${STORAGE_VERIFY_TIMEOUT_SECONDS:-600}
@@ -766,6 +762,9 @@ services:
       - RUSTFS_ACCESS_KEY=${RUSTFS_ACCESS_KEY:?RUSTFS_ACCESS_KEY must be set in .env}
       - RUSTFS_SECRET_KEY=${RUSTFS_SECRET_KEY:?RUSTFS_SECRET_KEY must be set in .env}
       - RUSTFS_STORAGE_DIR=/data
+      # 此实例只保存目录图片。禁用 1.0.4 的扫描重试循环，容量由存储服务统计。
+      - RUSTFS_SCANNER_ENABLED=false
+      - RUSTFS_HEAL_ENABLED=false
     volumes:
       - s3_data:/data
     networks:

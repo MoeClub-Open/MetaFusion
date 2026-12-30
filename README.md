@@ -2,14 +2,14 @@
 
 MetaFusion 是开放的多媒介元数据目录，记录作品、内容表达、发行、载体与参与者之间的关系，支持协作编目、检索和关联浏览。
 
-公开元数据可匿名读取；主站默认仅托管目录图片素材，作品本体资源可由独立存储站点按绑定实体可见性分发原始文件（不做转码或流媒体处理）。
+公开元数据可匿名读取。主站保存目录图片和正文插图，作品本体仅记录外部标识、来源链接和收录关系。
 
 ## 使用与编目
 
 - [快速开始](https://github.com/MoeclubM/metafusion-docs/blob/main/docs/quickstart.md)：浏览、搜索和参与编辑。
 - [元数据目录](https://github.com/MoeclubM/metafusion-docs/blob/main/docs/catalog.md)：区分作品、表达、发行与实际收录。
 - [词条编辑与协作](https://github.com/MoeclubM/metafusion-docs/blob/main/docs/editing-guide.md)：副本保存、批量提交、PR 与冲突处理。
-- [资源上传与下载](https://github.com/MoeclubM/metafusion-docs/blob/main/docs/upload-download.md)：文件、绑定与访问范围。
+- [封面和插图](https://github.com/MoeclubM/metafusion-docs/blob/main/docs/upload-download.md)：图片来源和可见性。
 
 正式题名与内容身份以来源为准；季数、Vol、OST 等不能机械删除。发行版、包装和载体规格记录在相应层级。同一内容表达可被多个发行收录，收录不会改变其作品归属。
 
@@ -37,7 +37,7 @@ MetaFusion 是开放的多媒介元数据目录，记录作品、内容表达、
 | 账号 / 互动 / 存储 | 独立仓库 [auth](https://github.com/MoeclubM/metafusion-auth)、[community](https://github.com/MoeclubM/metafusion-community)、[storage](https://github.com/MoeclubM/metafusion-storage) |
 | 公共文档 | 独立仓库 [metafusion-docs](https://github.com/MoeclubM/metafusion-docs)，是用户教程与 API 文档的唯一源 |
 
-后端使用 Go，主站使用 Next.js / Bun，事实存储使用 PostgreSQL，搜索使用 OpenSearch，文件存储使用 RustFS（S3）。具体版本以各 manifest、锁文件和 CI 为准。服务各自维护所属 schema，通过 HTTP 查询跨服务身份与可见性；目录不保存文件物理路径或论坛记录。
+后端使用 Go，主站使用 Next.js / Bun，事实存储使用 PostgreSQL，搜索使用 OpenSearch，目录图片使用 RustFS（S3）。具体版本以各 manifest、锁文件和 CI 为准。服务各自维护所属 schema，通过 HTTP 查询跨服务身份与可见性；目录不保存文件物理路径或论坛记录。
 
 架构、约束与尚未实现的需求见 [内部文档索引](docs/README.md)，当前边界见 [服务拆分契约](docs/architecture/service-split-migration.md)。
 

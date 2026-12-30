@@ -14,7 +14,7 @@
 | docs | 用户教程与 API 文档；无业务数据 | `/docs` | metafusion-docs |
 | skills | 编目操作与身份判断规则；非运行时 | 无 | metafusion-skills |
 
-主前端通过同域网关调用各服务。`NEXT_PUBLIC_RESOURCE_STATION_URL` 用于外部资源站，未配置时隐藏入口；`NEXT_PUBLIC_DOCS_URL` 默认同域 `/docs`。账号、互动和存储使用网关路径，不另设外部地址开关。
+主前端通过同域网关调用各服务。主站只托管目录图片。`NEXT_PUBLIC_DOCS_URL` 默认同域 `/docs`。账号、互动和存储使用网关路径，不另设外部地址开关。
 
 ## 2. 路由归属
 

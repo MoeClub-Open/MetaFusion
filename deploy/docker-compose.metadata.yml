@@ -107,7 +107,6 @@ services:
       context: ../frontend
       args:
         BACKEND_ORIGIN: "http://backend:8080"
-        NEXT_PUBLIC_RESOURCE_STATION_URL: ${NEXT_PUBLIC_RESOURCE_STATION_URL:-}
         NEXT_PUBLIC_DOCS_URL: ${NEXT_PUBLIC_DOCS_URL:-}
       labels:
         io.metafusion.project: metafusion

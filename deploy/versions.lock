@@ -22,10 +22,10 @@
 #
 # 当前锚点：各部署输入的已验证 HEAD；刷新时使用各仓远端同步后的提交。
 # 更新时按各仓库 git rev-parse --short HEAD 重写，并在同一次提交里跑一遍 python scripts/check_versions.py。
-.=11c2144bdfe0bc0d1d668b94c1be659fd08dc29e
+.=8cdd38bd453b179eacaa40e8c6a7e2d6018a790d
 ../metafusion-auth=cb0b28448231ef2f81ee28637456f0dc653cb8b6
 ../metafusion-community=0ab68ef200cdb51478eb573c42f4748d018afeb2
-../metafusion-storage=492d7a815a64a9010badf112663f3347578b6415
-../metafusion-docs=79b8d1822f9cec089886def88cd2805e9d8f2837
-../metafusion-mcp=bb629531e114fc66c03d3892eb2155c9d69147e7
-../metafusion-skills=3d95676b1db71f9a54e1790b1a7c2e3881e8b5f2
+../metafusion-storage=c7a517fb69b438af979da0786c795c9463eccce3
+../metafusion-docs=b89bad84b79f7a252205665661d64b4462f59f69
+../metafusion-mcp=0d003b7caea72d44b6cb2a776c042a360e65cc09
+../metafusion-skills=7178fb812e53aecdbca1e910a967d59328b96725
