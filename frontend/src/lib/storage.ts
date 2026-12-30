@@ -11,12 +11,6 @@ import { ApiError, fetchApi } from "./api";
 /** 网关统一前缀。浏览器端 getApiBase() 恒为 "/api"，与 lib/api 的既有约定一致。 */
 const STORAGE_API_BASE = "/api/storage";
 
-/** 默认绑定用途，与存储服务 handler 的 defaultRole 一致。 */
-export const DEFAULT_BINDING_ROLE = "master_archive";
-
-/** binding_role 是字段码：与 internal/handler 的 codePattern 同口径。 */
-export const BINDING_ROLE_PATTERN = /^[a-z][a-z0-9_]{0,31}$/;
-
 /** assets 主键是 UUID：编辑器据此给行内提示，服务端 invalid_picture_asset 仍是最终判据。 */
 const ASSET_UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -26,17 +20,6 @@ export function isAssetUuid(value?: string | null): boolean {
   const v = String(value || "").trim();
   return !v || ASSET_UUID_PATTERN.test(v);
 }
-
-/** 预设用途码：README 列出的运维/编目约定项。不是封闭枚举，界面允许自定义。 */
-export const BINDING_ROLE_PRESETS = [
-  "master_archive",
-  "track_audio",
-  "disc_image",
-  "video",
-  "scans",
-  "subtitle",
-  "ebook",
-] as const;
 
 /**
  * 自托管图片的可直链地址：`GET /api/storage/assets/{id}/content`。
@@ -68,29 +51,6 @@ export interface StorageAsset {
   completed_at?: string | null;
 }
 
-/** 「文件 → 目录实体」的挂载（storage.bindings）。 */
-export interface StorageBinding {
-  id: string;
-  asset_id: string;
-  target_entity_id: string;
-  target_kind: string;
-  binding_role: string;
-  created_by: string;
-  created_at: string;
-}
-
-/** 列表视图：绑定 + 它指向的文件元数据（GET /entities/{id}/files 的元素形状）。 */
-export interface StorageFileBinding extends StorageBinding {
-  asset: StorageAsset;
-}
-
-export interface EntityFilesResponse {
-  target_entity_id: string;
-  target_kind: string;
-  /** 没有任何绑定时服务端返回 null（Go 的 nil slice），不是空数组。 */
-  files: StorageFileBinding[] | null;
-}
-
 export interface UploadedPart {
   part_number: number;
   etag: string;
@@ -112,7 +72,7 @@ export interface InitiateUploadResponse {
 }
 
 /**
- * 上传/下载失败：code 取服务端 error 字段或客户端自定义码，status 为 HTTP 状态
+ * 上传失败：code 取服务端 error 字段或客户端自定义码，status 为 HTTP 状态
  * （网络层失败记为 0，用于和 4xx/5xx 区分）。界面据此给不同文案，不吞错误。
  */
 export class StorageRequestError extends Error {
@@ -128,17 +88,6 @@ export class StorageRequestError extends Error {
   }
 }
 
-/** 读取错误响应里的 error 字段；响应体不是 JSON 时退回 HTTP 状态描述。 */
-async function errorCodeOf(res: Response): Promise<string> {
-  try {
-    const data = await res.json();
-    if (data && typeof data.error === "string" && data.error) return data.error;
-  } catch {
-    /* 非 JSON 响应（如网关的 HTML 错误页）：用状态码描述 */
-  }
-  return `HTTP ${res.status}`;
-}
-
 function errorCodeOfText(text: string, status: number): string {
   try {
     const data = JSON.parse(text);
@@ -149,21 +98,12 @@ function errorCodeOfText(text: string, status: number): string {
   return `HTTP ${status}`;
 }
 
-/** 「这个实体上挂了哪些文件」列表入口（读接口，匿名可读由实体可见性决定）。 */
-export function fetchEntityFiles(entityId: string): Promise<EntityFilesResponse> {
-  return fetchApi<EntityFilesResponse>(`/storage/entities/${encodeURIComponent(entityId)}/files`);
-}
-
-/**
- * 直传第一步。刻意不带 target_entity_id：绑定由调用方在 complete 之后单独发
- * POST /bind，避免服务端在 initiate 时就建一次绑定、随后 bind 再撞唯一键。
- */
-export function initiateUpload(payload: {
+// 目录合入后由服务端同步图片引用。
+function initiateUpload(payload: {
   fileName: string;
   fileSize: number;
   sha256Hash: string;
   mimeType: string;
-  bindingRole: string;
 }, signal?: AbortSignal): Promise<InitiateUploadResponse> {
   return fetchApi<InitiateUploadResponse>("/storage/upload/initiate", {
     method: "POST",
@@ -173,7 +113,7 @@ export function initiateUpload(payload: {
       file_size: payload.fileSize,
       sha256_hash: payload.sha256Hash,
       mime_type: payload.mimeType,
-      binding_role: payload.bindingRole,
+      binding_role: "cover_image",
       part_count: 1,
     }),
   });
@@ -197,25 +137,8 @@ export function completeUpload(
   });
 }
 
-/** 绑定到目录实体；target_entity_type 不传，由服务端按目录服务的权威 kind 判定。 */
-export function bindAsset(
-  assetId: string,
-  entityId: string,
-  bindingRole: string
-): Promise<{ binding: StorageBinding }> {
-  return fetchApi<{ binding: StorageBinding }>("/storage/bind", {
-    method: "POST",
-    body: JSON.stringify({
-      asset_id: assetId,
-      target_entity_id: entityId,
-      binding_role: bindingRole,
-    }),
-  });
-}
-
 /**
  * 浏览器端算 SHA-256。Web Crypto 没有增量摘要接口，只能整份读进内存
- * ——大文件（GB 级原档）会占同等内存，这是内容寻址去重在前端的固有代价。
  * 非安全上下文（http 且非 localhost）没有 crypto.subtle，抛 hash_unavailable。
  */
 export async function sha256HexOfFile(file: File): Promise<string> {
@@ -298,7 +221,6 @@ export async function uploadCatalogImage(
     fileSize: file.size,
     sha256Hash: sha256,
     mimeType: file.type || "application/octet-stream",
-    bindingRole: "cover_image",
   }, signal);
   signal?.throwIfAborted();
   if (!init.is_instant_upload) {
@@ -341,55 +263,6 @@ export async function uploadCatalogImage(
   return { assetId, url: assetContentUrl(assetId) };
 }
 
-/** 下载结果：presigned 表示已把预签名直链交给浏览器（能否打开取决于对象存储对外地址）。 */
-export interface DownloadResult {
-  mode: "presigned" | "stream";
-}
-
-/**
- * 下载入口：仅配置公开 S3 端点时返回预签名地址，否则由服务端流式下发。
- * 下载接口要判身份（上传者/审核者直通，其余按绑定实体可见性），
- * 因此这里用带同域 Cookie 的 fetch 请求：
- * 文件响应带 Content-Disposition，即使 MIME 为 JSON 也必须原样保存，不能把文件内容当作跳转指令。
- * 不带该头的 JSON 才是预签名地址响应；其余按流处理，落成临时 Blob 保存。
- */
-export async function downloadAssetFile(assetId: string, fileName: string): Promise<DownloadResult> {
-  const res = await fetch(`${STORAGE_API_BASE}/download/${encodeURIComponent(assetId)}`, {
-    method: "GET",
-    credentials: "same-origin",
-  });
-  if (!res.ok) throw new StorageRequestError(await errorCodeOf(res), res.status);
-  const contentType = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-  if (!res.headers.has("content-disposition") && contentType === "application/json") {
-    const data = await res.json() as { download_url?: unknown } | null;
-    if (typeof data?.download_url !== "string" || !data.download_url) {
-      throw new StorageRequestError("download_url_missing", res.status);
-    }
-    let target: URL;
-    try {
-      target = new URL(data.download_url);
-    } catch {
-      throw new StorageRequestError("invalid_download_url", res.status);
-    }
-    if (target.protocol !== "https:" && target.protocol !== "http:") {
-      throw new StorageRequestError("invalid_download_url", res.status);
-    }
-    window.open(target.href, "_blank", "noopener,noreferrer");
-    return { mode: "presigned" };
-  }
-  const blob = await res.blob();
-  const objectUrl = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = objectUrl;
-  link.download = fileName || "download";
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  // 立刻 revoke 会让部分浏览器取消保存，延后释放。
-  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
-  return { mode: "stream" };
-}
-
 /** 界面错误归一：ApiError（JSON 端点）与 StorageRequestError（直传/流式）统一成文案键。 */
 export function storageErrorKey(err: unknown): { key: string; vars?: Record<string, string | number> } {
   const status = err instanceof ApiError ? err.status : err instanceof StorageRequestError ? err.status : 0;
@@ -413,21 +286,4 @@ export function storageErrorKey(err: unknown): { key: string; vars?: Record<stri
   if (status === 429) return { key: "storage.files.errRateLimited" };
   if (status === 502 || status === 503 || status === 504) return { key: "storage.files.errUnavailable" };
   return { key: "storage.files.errGeneric", vars: { status } };
-}
-
-// ── 管理台入口：全局用量、按 id 查资产、解绑 ──
-
-/**
- * GET /stats：全局（跨所有上传者）status='complete' 的资产条数与字节数。
- * 契约里**没有配额字段**（没有 quota / limit / used / remaining，也没有按上传者拆分），
- * 界面不得据此推算剩余空间、占用率或人均用量。
- */
-/**
- * 解绑：不带 body，也不要求 storage.asset.upload——所有权在处理器内判定
- * （绑定创建者 == 我 / 资产上传者 == 我 / 持 storage.asset.moderate）。
- * **不幂等**：重复删同一个 id 的第二次是 404 not_found，调用方必须据此重新取数，
- * 不能乐观地留下幽灵行。
- */
-export function deleteStorageBinding(bindingId: string): Promise<{ ok: boolean }> {
-  return fetchApi<{ ok: boolean }>(`/storage/bindings/${encodeURIComponent(bindingId)}`, { method: "DELETE" });
 }

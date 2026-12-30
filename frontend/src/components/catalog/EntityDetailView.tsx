@@ -77,8 +77,6 @@ import {
   getAuthLoginUrl,
   getForumEntityUrl,
   getForumCollectionUrl,
-  getStorageEntityUrl,
-  hasResourceStation,
 } from "@/lib/services";
 import {
   ArrowLeft,
@@ -89,7 +87,6 @@ import {
   Copy,
   Disc,
   FolderPlus,
-  HardDrive,
   History,
   Layers,
   List,
@@ -1333,19 +1330,6 @@ export function EntityDetailView({ id }: { id: string }) {
                 <FavoriteButton targetType={entity.kind as FavoriteTargetType} targetId={entity.id || id} />
               </EntityActionToolbar>
 
-              {hasResourceStation() && (
-                <a
-                  href={getStorageEntityUrl(entity.id || id)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-3.5 py-2 rounded-control border border-info/25 bg-info/10 text-xs font-medium text-info hover:bg-info/20 transition-colors cursor-pointer"
-                  title={t("entity.page.openResourceDownload")}
-                >
-                  <HardDrive className="w-3.5 h-3.5 shrink-0" />
-                  <span>{t("entity.page.resourceStation")}</span>
-                  <ArrowUpRight className="w-3 h-3 shrink-0 opacity-70" />
-                </a>
-              )}
 
               <button
                 type="button"

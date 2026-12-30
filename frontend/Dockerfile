@@ -17,9 +17,7 @@ ARG BACKEND_ORIGIN=http://backend:8080
 ENV BACKEND_ORIGIN=$BACKEND_ORIGIN
 # NEXT_PUBLIC_* 会被 Next 在**构建期**内联进产物，因此只能走 build arg（运行期 env 无效）。
 # 留空 = 各服务的页面入口退回同源路径（现状）；服务自带 UI（审计 D1）后在编排里传值。
-ARG NEXT_PUBLIC_RESOURCE_STATION_URL=
 ARG NEXT_PUBLIC_DOCS_URL=
-ENV NEXT_PUBLIC_RESOURCE_STATION_URL=$NEXT_PUBLIC_RESOURCE_STATION_URL
 ENV NEXT_PUBLIC_DOCS_URL=$NEXT_PUBLIC_DOCS_URL
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .

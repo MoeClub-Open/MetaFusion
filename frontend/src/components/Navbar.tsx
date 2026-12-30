@@ -12,7 +12,7 @@ import { BrandMark } from "./Logo";
 import { UserAvatar } from "./UserAvatar";
 import { displayNameOf, fetchUnreadMessageCount, fetchUnreadCount, NOTIFICATIONS_CHANGED_EVENT } from "@/lib/api";
 import { canEnterAdmin } from "@/lib/permissions";
-import { getAuthLoginUrl, STORAGE_SERVICE_URL, hasResourceStation } from "@/lib/services";
+import { getAuthLoginUrl } from "@/lib/services";
 import { PageContainer } from "@/components/ui/PageShell";
 import { SearchSuggest } from "@/components/common/SearchSuggest";
 import { Modal } from "@/components/ui/Modal";
@@ -27,7 +27,6 @@ import {
   Library,
   Compass,
   BookOpen,
-  DownloadCloud,
   MessageSquare,
   Terminal,
   Mail,
@@ -200,10 +199,6 @@ export const Navbar: React.FC<{
     { href: "/explore", label: t("navigation.explore"), icon: Compass },
     { href: "/community", label: t("navigation.community"), icon: MessageSquare },
     { href: "/assistant", label: t("assistant.user.title"), icon: Sparkles },
-    // 资源站未接入时不展示入口，避免死链。
-    ...(hasResourceStation()
-      ? [{ href: STORAGE_SERVICE_URL, label: t("navigation.resources"), icon: DownloadCloud, external: true }]
-      : []),
     { href: "/docs/catalog", label: t("navigation.docs"), icon: BookOpen, external: true },
   ];
 

@@ -873,11 +873,6 @@ export function DefinitionsEditor() {
             return (
               <fieldset key={kind} className="rounded-md border border-line p-4 space-y-4">
                 <legend className="font-semibold">{kindNames[kind] || kind}</legend>
-                <label className="cv-check">
-                  <input type="checkbox" checked={rule.resources === true}
-                    onChange={(e) => update({ ...rule, resources: e.target.checked })} />
-                  {t("entity.detail.resourcesTitle")}
-                </label>
                 {(rule.fields || []).map((field, index) => (
                   <div key={field.code} className="rounded border border-line-subtle p-3 space-y-2">
                     <strong className="text-sm">{field.code}</strong>

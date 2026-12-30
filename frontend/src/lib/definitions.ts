@@ -61,7 +61,7 @@ export interface TemplateCondition {
   value?: string | number | boolean;
 }
 
-export const TEMPLATE_BLOCKS = ["editions", "directory", "composition", "occurrences", "credits", "relations", "resources"] as const;
+export const TEMPLATE_BLOCKS = ["editions", "directory", "composition", "occurrences", "credits", "relations"] as const;
 
 export interface VocabularyDef {
   names: Record<string, string>;
